@@ -39,7 +39,7 @@ export default function App() {
     <div className="shell">
       <div className={'backdrop ' + (menuOpen ? 'show' : '')} onClick={() => setMenuOpen(false)} />
       <aside className={'sidebar ' + (menuOpen ? 'open' : '')}>
-        <div className="brand"><img src="/doom-logo.png" alt="" /><div><b>DOOM</b><span>Sovereign AI</span></div><button className="btn-icon mobile-menu" style={{ marginLeft: 'auto', display: menuOpen ? 'inline-flex' : undefined }} onClick={() => setMenuOpen(false)}><X size={16} /></button></div>
+        <div className="brand"><img src="./doom-logo.png" alt="" /><div><b>DOOM</b><span>Sovereign AI</span></div><button className="btn-icon mobile-menu" style={{ marginLeft: 'auto', display: menuOpen ? 'inline-flex' : undefined }} onClick={() => setMenuOpen(false)}><X size={16} /></button></div>
         {NAV.map(n => { const I = n.icon; return <button key={n.key} className={'nav-item ' + (tab === n.key ? 'active' : '')} onClick={() => setTab(n.key)}><I size={18} /> {n.label}</button>; })}
         <div className="sidebar-foot">
           <div className="status-line"><span className={'dot ' + (health.ok ? 'on' : 'off')} /> Backend {health.ok ? 'online' : 'offline'}</div>

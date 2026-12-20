@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, LogIn, LoaderCircle } from 'lucide-react';
-import { api, setToken, speak } from '../api';
+import { api, setToken, speak, isLocal } from '../api';
 import Jarvis3D from '../components/Jarvis3D';
 import { app, isApp } from '../appBridge';
+import ErrorBoundary from '../components/ErrorBoundary';
 
 export default function Login({ onLogin }) {
   const [password, setPassword] = useState('');
@@ -25,9 +26,9 @@ export default function Login({ onLogin }) {
 
   return (
     <div className="login-wrap">
-      <div className="login-bg"><Jarvis3D speaking={welcome} /></div>
+      <div className="login-bg"><ErrorBoundary simple speaking={welcome}><Jarvis3D speaking={welcome} /></ErrorBoundary></div>
       <form className="login-card" onSubmit={submit}>
-        <img src="/doom-logo.png" alt="DOOM" className="login-logo" />
+        <img src="./doom-logo.png" alt="DOOM" className="login-logo" />
         <div className="login-title">DOOM</div>
         <div className="login-sub">Sovereign AI · Personal Assistant · Iron Mask Protocol</div>
         <div className="login-field">
@@ -39,9 +40,9 @@ export default function Login({ onLogin }) {
         </button>
         <div className="login-err">{err}</div>
         {isApp && (
-          <div style={{ marginTop: 6, textAlign: 'left' }}>
-            <button type="button" className="btn ghost sm" onClick={() => setShowServer(s => !s)}>{showServer ? 'Hide' : '⚙'} Server: {server || 'default'}</button>
-            {showServer && (<div className="row" style={{ marginTop: 8 }}><input value={server} onChange={(e) => setServer(e.target.value)} placeholder="https://your-doom-server.example" /><button type="button" className="btn sm primary" onClick={() => app.setServer(server)}>Save</button></div>)}
+          <div style={{ marginTop: 6, textAlign: 'center' }}>
+            <button type="button" className="btn ghost sm" style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', display: 'inline-flex' }} onClick={() => setShowServer(s => !s)}>{showServer ? 'Hide' : '⚙'} {isLocal ? 'Local mode · offline UI' : ('Server: ' + (server || 'default'))}</button>
+            {showServer && (<div className="row" style={{ marginTop: 8 }}><input value={server} onChange={(e) => setServer(e.target.value)} placeholder="https://your-doom-server.example" style={{ minWidth: 0 }} /><button type="button" className="btn sm primary" onClick={() => app.setServer(server)}>Save</button></div>)}
           </div>
         )}
         <div className="login-foot">EMAIL AUTOMATION · CODING AGENT · PHONE CONTROL · TASK FORCE</div>

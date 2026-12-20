@@ -3,6 +3,7 @@ import { Mic, Send, MicOff, Square, Sparkles } from 'lucide-react';
 import { get, post, speak, stopSpeaking, createRecognizer, isLocal, localRaw } from '../api';
 import Jarvis3D from '../components/Jarvis3D';
 import { app, isApp } from '../appBridge';
+import ErrorBoundary from '../components/ErrorBoundary';
 
 const SUGGESTIONS = [
   'Hello DOOM, kya haal hai?',
@@ -102,7 +103,9 @@ export default function Home({ toast, onChanged }) {
   return (
     <div className="home fade-in">
       <div className="jarvis-stage">
-        <Jarvis3D className="jarvis-canvas" speaking={speaking} listening={listening} audioLevelRef={audioLevelRef} />
+        <ErrorBoundary speaking={speaking} listening={listening}>
+          <Jarvis3D className="jarvis-canvas" speaking={speaking} listening={listening} audioLevelRef={audioLevelRef} />
+        </ErrorBoundary>
         <div className="jarvis-overlay">
           <div className="jarvis-hud">
             <div>
