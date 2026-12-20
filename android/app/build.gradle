@@ -1,0 +1,49 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.doom.assistant'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.doom.assistant"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+        // Default backend URL (public cloud server). User can change it on the login screen.
+        // Override per-build with: gradlew assembleRelease -PdoomServer=https://your-server.example
+        def serverUrl = project.findProperty('doomServer') ?: 'https://doom-ai-assistant.onrender.com'
+        buildConfigField "String", "DEFAULT_SERVER", "\"${serverUrl}\""
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.debug
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    packagingOptions {
+        resources { excludes += ['META-INF/*'] }
+    }
+    lint { abortOnError false }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.core:core:1.12.0'
+    implementation 'androidx.webkit:webkit:1.10.0'
+    implementation 'androidx.work:work-runtime:2.9.0'
+}

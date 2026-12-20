@@ -1,0 +1,13 @@
+# Local / VPS run:  docker compose -f deploy/docker-compose.yml --env-file backend/.env up -d
+services:
+  doom:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    ports: ["3000:3000"]
+    env_file: ../backend/.env
+    volumes: ["doom-data:/data"]
+    environment:
+      DATA_DIR: /data
+      WORK_DIR: /tmp/doom-work
+    restart: unless-stopped
+volumes:
+  doom-data:

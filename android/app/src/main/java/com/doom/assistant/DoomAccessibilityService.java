@@ -1,0 +1,335 @@
+package com.doom.assistant;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.SearchManager;
+import android.bluetooth.BluetoothAdapter;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.ContactsContract;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.util.DisplayMetrics;
+import android.view.KeyEvent;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+import androidx.core.app.NotificationCompat;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The hands of DOOM. Executes a JSON "args" object: tap / type / open app / scroll / screenshot /
+ * call / answer call / volume / torch / brightness / media / battery / wifi / bluetooth / lock / whatsapp ...
+ */
+public class DoomAccessibilityService extends AccessibilityService {
+    public static DoomAccessibilityService instance;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private CameraManager.TorchCallback torchCb;
+    private boolean torchOn = false;
+
+    @Override protected void onServiceConnected() { super.onServiceConnected(); instance = this; }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onInterrupt() { }
+    @Override public void onDestroy() { instance = null; super.onDestroy(); }
+
+    public static boolean enabled(Context c) {
+        try {
+            String s = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            return s != null && s.toLowerCase().contains(c.getPackageName().toLowerCase() + "/" + DoomAccessibilityService.class.getName().toLowerCase());
+        } catch (Exception e) { return false; }
+    }
+
+    private AccessibilityNodeInfo root() { return getRootInActiveWindow(); }
+
+    private List<AccessibilityNodeInfo> findAll(AccessibilityNodeInfo root, String text) {
+        List<AccessibilityNodeInfo> out = new ArrayList<>();
+        if (root == null) return out;
+        CharSequence t = root.getText(); CharSequence d = root.getContentDescription();
+        String tl = text.toLowerCase();
+        if ((t != null && t.toString().toLowerCase().contains(tl)) || (d != null && d.toString().toLowerCase().contains(tl))) out.add(root);
+        for (int i = 0; i < root.getChildCount(); i++) out.addAll(findAll(root.getChild(i), text));
+        return out;
+    }
+    private AccessibilityNodeInfo findByViewId(AccessibilityNodeInfo root, String id) {
+        if (root == null) return null;
+        if (id.equals(root.getViewIdResourceName())) return root;
+        for (int i = 0; i < root.getChildCount(); i++) { AccessibilityNodeInfo n = findByViewId(root.getChild(i), id); if (n != null) return n; }
+        return null;
+    }
+    private AccessibilityNodeInfo findEditable(AccessibilityNodeInfo root) {
+        if (root == null) return null;
+        if (root.isEditable() || (root.getClassName() != null && root.getClassName().toString().contains("EditText"))) return root;
+        for (int i = 0; i < root.getChildCount(); i++) { AccessibilityNodeInfo n = findEditable(root.getChild(i)); if (n != null) return n; }
+        return null;
+    }
+
+    private void gesture(float x1, float y1, float x2, float y2, long ms, Runnable done) {
+        Path p = new Path(); p.moveTo(x1, y1); if (x1 != x2 || y1 != y2) p.lineTo(x2, y2);
+        GestureDescription g = new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build();
+        dispatchGesture(g, new GestureResultCallback() { @Override public void onCompleted(GestureDescription gd) { if (done != null) done.run(); } @Override public void onCancelled(GestureDescription gd) { if (done != null) done.run(); } }, null);
+    }
+
+    /** Blocking-ish helper: runs an action then waits `ms` (called on a worker thread). */
+    private final Object lock = new Object();
+
+    public JSONObject execute(JSONObject args) {
+        JSONObject res = new JSONObject();
+        if (args == null) { try { res.put("ok", false); res.put("error", "no args"); } catch (Exception ignored) {} return res; }
+        String action = args.optString("action", "");
+        try {
+            switch (action) {
+                case "open": doOpen(args); break;
+                case "open_app": doOpenApp(args.optString("app", ""), args.optString("package", "")); break;
+                case "launch": doOpenApp("", args.optString("app", args.optString("package", ""))); break;
+                case "open_url": {
+                    String url = args.optString("url", ""); if (!url.startsWith("http")) url = "https://" + url.startsWith("/") + url;
+                    start(Intent.ACTION_VIEW, Uri.parse(url)); break;
+                }
+                case "tap": doTap(args); break;
+                case "type": doType(args.optString("text", "")); break;
+                case "set_text": doSetText(args.optString("text", "")); break;
+                case "scroll": doScroll(args.optString("direction", "down")); break;
+                case "back": h.post(() -> performGlobalAction(GLOBAL_ACTION_BACK)); break;
+                case "home": h.post(() -> performGlobalAction(GLOBAL_ACTION_HOME)); break;
+                case "recents": h.post(() -> performGlobalAction(GLOBAL_ACTION_RECENTS)); break;
+                case "notify": notifySelf(args.optString("title", "DOOM"), args.optString("text", "")); break;
+                case "call": doCall(args.optString("number", ""), args.optString("contact", "")); break;
+                case "call_answer": answerCall(); break;
+                case "call_end": endCall(); break;
+                case "call_reject": endCall(); break;
+                case "reply_call": DoomCallService.speakToCall(args.optString("text", "")); break;
+                case "speaker": setSpeaker(args.optBoolean("on", true)); break;
+                case "screenshot": doScreenshot(args.optString("description", "")); break;
+                case "volume": {
+                    AudioManager am = DeviceState.audio(this); int level = args.optInt("level", 50);
+                    int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC); am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(max * level / 100f), 0); break;
+                }
+                case "volume_up": sendMediaKey(KeyEvent.KEYCODE_VOLUME_UP); break;
+                case "volume_down": sendMediaKey(KeyEvent.KEYCODE_VOLUME_DOWN); break;
+                case "mute": DeviceState.audio(this).setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0); break;
+                case "brightness": DeviceState.setBrightness(this, args.optInt("level", 128)); break;
+                case "torch": setTorch(args.optBoolean("on", true)); break;
+                case "media": sendMediaKey(mediaCode(args.optString("key", "play"))); break;
+                case "battery": res.put("battery", DeviceState.battery(this)); res.put("charging", DeviceState.charging(this)); break;
+                case "wifi": setWifi(args.optBoolean("on", true)); break;
+                case "bluetooth": setBluetooth(args.optBoolean("on", true)); break;
+                case "dnd": setDoNotDisturb(); break;
+                case "camera": startLaunch(this, getPackageManager().getLaunchIntentForPackage("com.android.camera2") != null ? getPackageManager().getLaunchIntentForPackage("com.android.camera2") : getPackageManager().getLaunchIntentForPackage("com.android.camera")); break;
+                case "lock": LockReceiver.lockNow(this); break;
+                case "sleep": LockReceiver.lockNow(this); break;
+                case "unlock": LockReceiver.unlock(this); break;
+                case "stay_awake": LockReceiver.stayAwake(this, args.optBoolean("on", true)); break;
+                case "whatsapp": doWhatsApp(args.optString("contact", ""), args.optString("message", "")); break;
+                case "raw_shell": break;
+                case "wait": Thread.sleep(Math.min(8000, args.optLong("ms", 1000))); break;
+                case "read_screen": {
+                    CharSequence t = readScreen(); res.put("text", t == null ? "" : t.toString()); break;
+                }
+                default: res.put("ok", false); res.put("error", "Unknown action: " + action); return res;
+            }
+            res.put("ok", true); res.put("action", action);
+        } catch (Exception e) { try { res.put("ok", false); res.put("error", e.getMessage()); } catch (Exception ignored) {} }
+        return res;
+    }
+
+    // ---------- actions ----------
+    private void nosleep(long ms) { try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
+    private void start(String action, Uri uri) { Intent i = new Intent(action, uri); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(i); }
+    private void startLaunch(Context c, Intent i) { if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(i); } }
+    private void launchIntent(Intent i) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); try { super.startActivity(i); } catch (Exception e) { getApplicationContext().startActivity(i); } }
+
+    private void doOpen(JSONObject args) {
+        String target = args.optString("target", args.optString("app", args.optString("url", "")));
+        if (target.startsWith("http") || target.contains(".com/") || target.contains(".")) { start("android.intent.action.VIEW", Uri.parse(target.startsWith("http") ? target : "https://" + target)); }
+        else doOpenApp(target, args.optString("package", ""));
+    }
+
+    private void doOpenApp(String app, String pkg) {
+        String query = (app == null ? "" : app).trim();
+        if (pkg == null || pkg.isEmpty()) pkg = AppResolver.packageFor(query);
+        if (pkg == null || pkg.isEmpty()) pkg = AppResolver.packageByLabel(this, query);
+        if (pkg != null && !pkg.isEmpty()) {
+            Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED); launchIntent(li); return; }
+            Intent lp = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+            if (lp != null) { lp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(lp); return; }
+        }
+        // fallback: open Play Store search OR try AppResolver's play intent
+        Intent market = AppResolver.marketIntent(query);
+        if (market != null) { market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(market); return; }
+        Intent i = new Intent(android.content.Intent.ACTION_WEB_SEARCH); i.putExtra(android.app.SearchManager.QUERY, query); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(i);
+    }
+
+    private void doTap(JSONObject args) {
+        if (args.has("text")) {
+            AccessibilityNodeInfo root = root(); List<AccessibilityNodeInfo> nodes = findAll(root, args.optString("text"));
+            if (!nodes.isEmpty()) {
+                AccessibilityNodeInfo n = nodes.get(0);
+                if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { Rect r = new Rect(); n.getBoundsInScreen(r); gesture(r.centerX(), r.centerY(), r.centerX(), r.centerY(), 50, null); }
+                return;
+            }
+            // not found as text: try view id or coordinate fallback
+        }
+        if (args.has("id")) { AccessibilityNodeInfo n = findByViewId(root(), args.optString("id")); if (n != null) { if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { Rect r = new Rect(); n.getBoundsInScreen(r); gesture(r.centerX(), r.centerY(), r.centerX(), r.centerY(), 50, null); } return; } }
+        float x = (float) args.optDouble("x", -1), y = (float) args.optDouble("y", -1);
+        if (x >= 0 && y >= 0) gesture(x, y, x, y, 50, null);
+    }
+
+    private void doType(String text) {
+        AccessibilityNodeInfo n = findEditable(root());
+        if (n != null) {
+            n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            android.os.Bundle b = new android.os.Bundle(); b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            if (!n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) { n.performAction(AccessibilityNodeInfo.ACTION_CLICK); nosleep(300); n = findEditable(root()); if (n != null) n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b); }
+        }
+    }
+    private void doSetText(String text) { doType(text); }
+
+    private void doScroll(String direction) {
+        DisplayMetrics dm = getResources().getDisplayMetrics(); float cx = dm.widthPixels / 2f, cy = dm.heightPixels / 2f;
+        AccessibilityNodeInfo root = root();
+        if (root != null) {
+            int act = "up".equals(direction) ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+            if (root.performAction(act)) return;
+        }
+        boolean up = "up".equals(direction);
+        gesture(cx, up ? cy + 500 : cy - 500, cx, up ? cy - 500 : cy + 500, 300, null);
+    }
+
+    private void notifySelf(String title, String text) {
+        Intent open = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new NotificationCompat.Builder(this, DoomApp.CH_ALERTS).setSmallIcon(R.drawable.ic_doom).setContentTitle(title).setContentText(text).setStyle(new NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(pi).build();
+        NotificationManager nm = getSystemService(NotificationManager.class); nm.notify((int) (System.currentTimeMillis() % 100000), n);
+    }
+
+    private void doCall(String number, String contact) {
+        String num = number;
+        if ((num == null || num.isEmpty()) && contact != null && !contact.isEmpty()) num = ContactHelper.lookupNumber(this, contact);
+        if (num == null || num.isEmpty()) { notifySelf("DOOM", "Contact/number nahi mila: " + contact); return; }
+        num = num.replaceAll("\\s+", "");
+        Intent i = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(num))); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { launchIntent(i); } catch (Exception e) { Intent d = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(num))); d.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(d); }
+    }
+
+    private void answerCall() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                android.telecom.TelecomManager tm = (android.telecom.TelecomManager) getSystemService(TELECOM_SERVICE);
+                if (tm != null) {
+                    if (Build.VERSION.SDK_INT >= 26 && tm.isInCall()) { tm.acceptRingingCall(); return; }
+                }
+            } catch (Exception ignored) {}
+        }
+        // fallback: open the in-call screen and press Answer via accessibility
+        if (DoomCallService.INSTANCE != null) DoomCallService.INSTANCE.answer();
+    }
+    private void endCall() {
+        try { if (DoomCallService.INSTANCE != null) { DoomCallService.INSTANCE.end(); return; } } catch (Exception ignored) {}
+        try { android.telecom.TelecomManager tm = (android.telecom.TelecomManager) getSystemService(TELECOM_SERVICE); if (tm != null && Build.VERSION.SDK_INT >= 28) tm.endCall(); } catch (Exception ignored) {}
+    }
+    private void setSpeaker(boolean on) {
+        try { AudioManager am = DeviceState.audio(this); am.setMode(AudioManager.MODE_IN_CALL); if (Build.VERSION.SDK_INT >= 31) am.setCommunicationDevice(on ? am.getAvailableCommunicationDevices().get(0) : am.getAvailableCommunicationDevices().get(0)); am.setSpeakerphoneOn(on); } catch (Exception ignored) {}
+    }
+
+    private void doScreenshot(String description) {
+        try {
+            // Use TakeScreenshotCallback (android 30+) via reflection-friendly inner class name resolver
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.accessibilityservice.AccessibilityService.TakeScreenshotCallback cb = new android.accessibilityservice.AccessibilityService.TakeScreenshotCallback() {
+                    @Override public void onSuccess(android.accessibilityservice.AccessibilityService.ScreenshotResult result) {
+                        try {
+                            File dir = new File(getExternalFilesDir(null), "screenshots"); dir.mkdirs();
+                            File f = new File(dir, "doom_" + System.currentTimeMillis() + ".png");
+                            Bitmap bmp = Bitmap.wrapHardwareBuffer(result.getHardwareBuffer(), result.getColorSpace()).copy(Bitmap.Config.ARGB_8888, false);
+                            try (FileOutputStream os = new FileOutputStream(f)) { bmp.compress(Bitmap.CompressFormat.PNG, 100, os); }
+                            bmp.recycle();
+                            notifySelf("DOOM screenshot saved", f.getAbsolutePath() + (description.isEmpty() ? "" : "\n" + description));
+                        } catch (Exception e) { notifySelf("DOOM", "Screenshot save failed: " + e.getMessage()); }
+                    }
+                    @Override public void onFailure(int errorCode) { notifySelf("DOOM", "Screenshot failed (code " + errorCode + ")"); }
+                };
+                takeScreenshot(0, getMainExecutor(), cb);
+            } else {
+                startLaunch(this, new Intent(MediaStore.ACTION_IMAGE_CAPTURE));
+            }
+        } catch (Exception e) { notifySelf("DOOM", "Screenshot error: " + e.getMessage()); }
+    }
+
+    private int mediaCode(String key) {
+        switch (key.toLowerCase()) {
+            case "pause": case "stop": return KeyEvent.KEYCODE_MEDIA_STOP;
+            case "next": return KeyEvent.KEYCODE_MEDIA_NEXT;
+            case "prev": case "previous": return KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+            default: return KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+        }
+    }
+    private void sendMediaKey(int code) {
+        AudioManager am = DeviceState.audio(this); if (am != null) { am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code)); am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code)); }
+    }
+    private void setTorch(boolean on) {
+        try {
+            torchOn = on; CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE); String id = cm.getCameraIdList()[0];
+            cm.setTorchMode(id, on);
+        } catch (Exception ignored) {}
+    }
+    private void setWifi(boolean on) { DeviceState.setWifi(this, on); }
+    @SuppressWarnings("deprecation")
+    private void setBluetooth(boolean on) { try { BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter(); if (a != null) { if (Build.VERSION.SDK_INT >= 33) { start("android.settings.BLUETOOTH_SETTINGS", null); } else { if (on) a.enable(); else a.disable(); } } } catch (Exception ignored) {} }
+    private void setDoNotDisturb() { try { NotificationManager nm = getSystemService(NotificationManager.class); if (nm != null) nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY); } catch (Exception ignored) {} }
+
+    private void doWhatsApp(String contact, String message) {
+        if (contact == null || contact.isEmpty()) return;
+        String num = ContactHelper.lookupNumber(this, contact);
+        if (num == null) num = contact.startsWith("+") ? contact : ("+91" + contact.replaceAll("\\D", ""));
+        num = num.replaceAll("\\D", "");
+        try { start("android.intent.action.VIEW", Uri.parse("https://wa.me/" + num)); }
+        catch (Exception e) { start("android.intent.action.VIEW", Uri.parse("https://wa.me/" + num)); }
+        // Wait for chat to open, type into the message field, and tap Send
+        if (message != null && !message.isEmpty()) {
+            nosleep(2500);
+            AccessibilityNodeInfo ed = findEditable(root());
+            if (ed != null) {
+                ed.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                android.os.Bundle b = new android.os.Bundle(); b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message);
+                ed.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b); nosleep(500);
+                List<AccessibilityNodeInfo> send = findAll(root(), "Send");
+                if (send.isEmpty()) send = findAll(root(), "send");
+                if (!send.isEmpty()) send.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            } else {
+                // fallback: try send button by view id
+                AccessibilityNodeInfo s = findByViewId(root(), "com.whatsapp:id/send"); if (s != null) s.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+    }
+
+    private CharSequence readScreen() {
+        StringBuilder sb = new StringBuilder(); collect(root(), sb); return sb.toString();
+    }
+    private void collect(AccessibilityNodeInfo n, StringBuilder sb) {
+        if (n == null) return;
+        if (n.getText() != null) sb.append(n.getText()).append(' ');
+        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), sb);
+    }
+}

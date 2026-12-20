@@ -1,0 +1,43 @@
+# secrets — never commit
+.env
+.env.*
+!.env.example
+backend/.env
+backend/data/
+backend/work/
+*.keystore
+*.jks
+keystore.properties
+local.properties
+
+# deps / builds
+node_modules/
+web/dist/
+web/node_modules/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# build artifact
+screenshots/
+DOOM.apk
+android/app/build/
+android/app/src/main/assets/web/
+web/dist-app/
+backend/build_*.txt
+android/build_*.txt
+android/build_err*.txt
+
+
+# dev-only local files
+screenshots/
+android/build_err*.txt
+android/build_*.txt
+DOOM.apk
+web/public/doom-login-preview.png
+

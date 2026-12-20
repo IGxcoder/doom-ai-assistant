@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="doom_bg">#030605</color>
+    <color name="doom_green">#3DFF8F</color>
+    <color name="doom_dark_green">#0A1711</color>
+</resources>

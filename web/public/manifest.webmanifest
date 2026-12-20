@@ -1,0 +1,24 @@
+{
+  "name": "DOOM - Sovereign AI Assistant",
+  "short_name": "DOOM",
+  "description": "Doctor Doom powered personal AI: email automation, coding agent, task manager and phone control.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050505",
+  "theme_color": "#050505",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/doom-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/doom-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

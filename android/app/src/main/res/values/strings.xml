@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DOOM</string>
+    <string name="accessibility_label">DOOM Agent</string>
+    <string name="accessibility_desc">DOOM AI assistant uses this to open apps, tap, type, scroll, read screen text and run commands you give by voice or from the web dashboard.</string>
+    <string name="notif_listener_label">DOOM Notification Reader</string>
+</resources>

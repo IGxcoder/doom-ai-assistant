@@ -1,0 +1,28 @@
+# Render.com blueprint — one-click DOOM cloud backend (free tier).
+# Push this repo to GitHub, then in Render: New → Blueprint → pick the repo.
+services:
+  - type: web
+    name: doom-ai-assistant
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install --no-audit --no-fund && cd ../web && npm install --no-audit --no-fund && npm run build
+    startCommand: node src/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: LOGIN_PASSWORD
+        sync: false          # set in dashboard → Vansham@2010 (ya strong password)
+      - key: JWT_SECRET
+        generateValue: true
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: OPENAI_SMART_MODEL
+        value: gpt-4o
+      - key: OPENAI_TTS_MODEL
+        value: gpt-4o-mini-tts
+      - key: OPENAI_TRANSCRIBE_MODEL
+        value: gpt-4o-mini-transcribe
+      - key: OWNER_EMAIL
+        sync: false
