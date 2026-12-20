@@ -30,7 +30,7 @@ export default function App() {
   useEffect(() => { if (!authed) return; const check = () => get('/api/health').then(setHealth).catch(() => { }); check(); const iv = setInterval(check, 20000); return () => clearInterval(iv); }, [authed]);
   useEffect(() => { localStorage.setItem('doom_tab', tab); setMenuOpen(false); }, [tab]);
   useEffect(() => { window.doomOpenTab = (t) => { if (NAV.some(n => n.key === t)) setTab(t); }; return () => { delete window.doomOpenTab; }; }, []);
-  useEffect(() => { if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('/sw.js').catch(() => { }); }, []);
+  useEffect(() => { if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !(window.DOOM_LOCAL && window.DOOM_LOCAL.mode === 'local')) navigator.serviceWorker.register('/sw.js').catch(() => { }); }, []);
 
   if (!authed) return <Login onLogin={(u) => { setAuthed(true); setTab('home'); toast('Welcome, ' + (u?.name || 'Master')); }} />;
 

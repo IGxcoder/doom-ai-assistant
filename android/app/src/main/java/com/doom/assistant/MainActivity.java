@@ -26,6 +26,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
+import androidx.webkit.WebViewAssetLoader;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -64,19 +65,40 @@ public class MainActivity extends AppCompatActivity {
         s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(true); s.setAllowContentAccess(true); s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true); s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setUserAgentString(s.getUserAgentString() + " DOOMApp/1.0");
-        web.setWebViewClient(new WebViewClient());
+        // Local UI is served from https://appassets.androidplatform.net/assets/web/ so ES modules, relative
+        // asset paths, fetch() and localStorage all work (file:// blocks <script type="module"> in WebView).
+        final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder().addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
+        final String LOCAL_URL = "https://appassets.androidplatform.net/assets/web/index.html";
+        web.setWebViewClient(new WebViewClient() {
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
+                try { android.webkit.WebResourceResponse r = assetLoader.shouldInterceptRequest(request.getUrl()); if (r != null) return r; } catch (Exception ignored) {}
+                return super.shouldInterceptRequest(view, request);
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                // safety net: if #root is empty after load, show the reason instead of a blank screen
+                view.evaluateJavascript("(function(){try{var r=document.getElementById('root');if(r&&r.childElementCount===0&&!window.__doomErrShown){window.__doomErrShown=true;r.innerHTML='<div style=\"color:#7dffb8;font-family:monospace;padding:24px;background:#030605;min-height:100vh\">'+(window.__doomFatal?('DOOM UI error: '+window.__doomFatal):'DOOM UI failed to start. Reload karo.')+'</div>';}}catch(e){}})()", null);
+            }
+            @Override public void onReceivedError(WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
+                // never leave a blank screen: show the failing URL
+                view.loadData("<html><body style='background:#030605;color:#7dffb8;font-family:monospace;padding:24px'>DOOM could not load: <br>" + request.getUrl() + "<br>" + error.getDescription() + "</body></html>", "text/html", "utf-8");
+            }
+        });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) { runOnUiThread(() -> request.grant(request.getResources())); }
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage m) { android.util.Log.i("DOOMWeb", m.message() + " @" + m.sourceId() + ":" + m.lineNumber()); return true; }
         });
         web.addJavascriptInterface(new Bridge(), "DoomNative");
         web.addJavascriptInterface(new PhoneBridge(), "DoomPhone");
+
+        // Inject a fatal-error trap as early as possible so JS errors are visible, not blank.
+        web.evaluateJavascript("window.addEventListener('error',function(e){window.__doomFatal=String(e.message||e.error||'unknown');});window.addEventListener('unhandledrejection',function(e){window.__doomFatal=String(e.reason);});", null);
 
         // Local mode: the full DOOM UI is bundled in assets/web (runs offline, talks to OpenAI directly).
         // Cloud mode is only used if the user explicitly configures a server URL on the login screen.
         String customServer = DoomApi.prefs(this).getString("server", "");
         if (customServer == null || customServer.trim().isEmpty()) {
-            // assets inside assets/web/index.html ("web/" prefix so relative ./assets/... resolve)
-            web.loadUrl("file:///android_asset/web/index.html");
+            web.loadUrl(LOCAL_URL);
         } else {
             String start = DoomApi.base(this) + "/?app=1";
             String token = DoomApi.token(this); if (!token.isEmpty()) start += "#token=" + Uri.encode(token);
