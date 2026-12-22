@@ -123,14 +123,17 @@ app.put('/api/email/drafts/:id', authRequired, (req, res) => {
   d.updatedAt = Date.now(); save(); res.json(email.hydrate(d));
 });
 app.delete('/api/email/drafts/:id', authRequired, (req, res) => { db.drafts = db.drafts.filter(d => d.id !== req.params.id); save(); res.json({ ok: true }); });
-app.get('/auth/google/url', authRequired, (req, res) => res.json({ url: gmail.configured() ? gmail.authUrl() : null }));
+app.get('/auth/google/url', authRequired, (req, res) => res.json({ url: (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) ? gmail.authUrl(req) : null }));
 app.get('/auth/google/callback', async (req, res) => {
   try {
     if (!req.query.code) return res.status(400).send('missing code');
     const { google } = require('googleapis');
-    const o = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/auth/google/callback');
+    // Use the same origin the browser is already on (Render URL in prod, localhost locally) —
+    // this must also be listed as an Authorized redirect URI on the Google OAuth client.
+    const o = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, gmail.redirectUri(req));
     const { tokens } = await o.getToken(req.query.code);
-    res.send(`<pre style="background:#020403;color:#39ff14;padding:24px;font-size:14px">Refresh token (put in GOOGLE_REFRESH_TOKEN env):\n\n<b>${tokens.refresh_token || '(none - revoke & retry with consent)'}</b>\n\nAccess token present: ${!!tokens.access_token}</pre>`);
+    if (tokens.refresh_token) gmail.saveRefreshToken(tokens.refresh_token);
+    res.send(`<pre style="background:#020403;color:#39ff14;padding:24px;font-size:14px">Gmail connected ✔\n\nRefresh token saved on server: ${tokens.refresh_token ? 'yes' : 'no (GOOGLE_REFRESH_TOKEN already set, or re-consent needed)'}\n\nYou can close this tab and go back to DOOM.</pre>`);
   } catch (e) { res.status(500).send(e.message); }
 });
 setInterval(() => { email.deliverDue().catch(() => { }); }, 60 * 1000).unref();

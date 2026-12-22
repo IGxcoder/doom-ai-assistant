@@ -136,13 +136,13 @@ public class MainActivity extends AppCompatActivity {
     private class Bridge {
         @JavascriptInterface public void onToken(String token) {
             DoomApi.prefs(MainActivity.this).edit().putString("token", token == null ? "" : token).apply();
-            if (token != null && !token.isEmpty()) { runOnUiThread(() -> { DoomService.start(MainActivity.this); TaskReminderReceiver.syncTasks(MainActivity.this); }); }
+            if (token != null && !token.isEmpty()) { DoomApi.prefs(MainActivity.this).edit().putBoolean("service_on", true).apply(); runOnUiThread(() -> { DoomService.start(MainActivity.this); DoomKeepAlive.schedule(MainActivity.this); TaskReminderReceiver.syncTasks(MainActivity.this); }); }
         }
-        @JavascriptInterface public void onLogout() { DoomApi.logout(MainActivity.this); DoomService.stop(MainActivity.this); }
+        @JavascriptInterface public void onLogout() { DoomKeepAlive.cancel(MainActivity.this); DoomApi.logout(MainActivity.this); DoomService.stop(MainActivity.this); }
         @JavascriptInterface public String getServer() { return DoomApi.base(MainActivity.this); }
         @JavascriptInterface public void setServer(String url) { DoomApi.prefs(MainActivity.this).edit().putString("server", url == null ? "" : url.trim()).apply(); runOnUiThread(() -> web.loadUrl(DoomApi.base(MainActivity.this) + "/?app=1")); }
         @JavascriptInterface public String getNativeStatus() {
-            return "{\"accessibility\":" + DoomAccessibilityService.enabled(MainActivity.this) + ",\"service\":" + DoomService.running + ",\"overlay\":" + Settings.canDrawOverlays(MainActivity.this) + ",\"autoAnswer\":" + DoomApi.prefs(MainActivity.this).getBoolean("auto_answer", false) + "}";
+            return "{\"accessibility\":" + DoomAccessibilityService.enabled(MainActivity.this) + ",\"service\":" + DoomService.running + ",\"overlay\":" + Settings.canDrawOverlays(MainActivity.this) + ",\"autoAnswer\":" + DoomApi.prefs(MainActivity.this).getBoolean("auto_answer", false) + ",\"listening\":" + DoomListener.isRunning() + ",\"alwaysListen\":" + DoomApi.prefs(MainActivity.this).getBoolean("always_listen", false) + "}";
         }
         @JavascriptInterface public void openAccessibilitySettings() { runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))); }
         @JavascriptInterface public void openNotificationListenerSettings() { runOnUiThread(() -> startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))); }
@@ -150,7 +150,16 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface public void openBatterySettings() { runOnUiThread(() -> { Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())); try { startActivity(i); } catch (Exception e) { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } }); }
         @JavascriptInterface public void openDeviceAdmin() { runOnUiThread(() -> { Intent i = new Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN); i.putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, new android.content.ComponentName(MainActivity.this, LockReceiver.AdminReceiver.class)); i.putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Allow DOOM to lock your phone on command."); startActivity(i); }); }
         @JavascriptInterface public void setAutoAnswer(boolean on) { DoomApi.prefs(MainActivity.this).edit().putBoolean("auto_answer", on).apply(); }
-        @JavascriptInterface public void setAlwaysListen(boolean on) { DoomApi.prefs(MainActivity.this).edit().putBoolean("always_listen", on).apply(); }
+        @JavascriptInterface public void setAlwaysListen(boolean on) {
+            DoomApi.prefs(MainActivity.this).edit().putBoolean("always_listen", on).apply();
+            runOnUiThread(() -> {
+                if (on) {
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) requestRuntimePermissions();
+                    DoomService.start(MainActivity.this);
+                } else DoomListener.stop();
+            });
+        }
+        @JavascriptInterface public boolean isListening() { return DoomListener.isRunning(); }
         @JavascriptInterface public void startService() { runOnUiThread(() -> DoomService.start(MainActivity.this)); }
         @JavascriptInterface public void stopService() { runOnUiThread(() -> DoomService.stop(MainActivity.this)); }
         @JavascriptInterface public void requestPermissions() { runOnUiThread(MainActivity.this::requestRuntimePermissions); }
@@ -219,7 +228,7 @@ public class MainActivity extends AppCompatActivity {
         try { NotificationManager nm = getSystemService(NotificationManager.class); if (!nm.isNotificationPolicyAccessGranted()) { /* DND access optional */ } } catch (Exception ignored) {}
     }
 
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); if (DoomApi.loggedIn(this)) DoomService.start(this); }
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); if (DoomApi.loggedIn(this)) { DoomService.start(this); DoomKeepAlive.schedule(this); } }
     @Override protected void onPause() { super.onPause(); if (web != null) web.onPause(); }
     @Override public void onBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else moveTaskToBack(true); }
     @Override protected void onDestroy() { if (web != null) { web.destroy(); web = null; } super.onDestroy(); }

@@ -1,5 +1,6 @@
-# Render.com blueprint — one-click DOOM cloud backend (free tier).
-# Push this repo to GitHub, then in Render: New → Blueprint → pick the repo.
+# Render.com blueprint — one-click DOOM cloud backend (free tier, 24x7).
+# Push this repo to GitHub, then in Render: New → Blueprint → pick the repo → Apply.
+# After deploy, fill the "sync: false" values in the Render dashboard (Environment tab).
 services:
   - type: web
     name: doom-ai-assistant
@@ -10,19 +11,34 @@ services:
     startCommand: node src/index.js
     healthCheckPath: /api/health
     envVars:
+      # ---- login ----
       - key: LOGIN_PASSWORD
         sync: false          # set in dashboard → Vansham@2010 (ya strong password)
       - key: JWT_SECRET
         generateValue: true
+      # ---- AI: Groq (free, OpenAI-compatible) ----
+      - key: OPENAI_BASE_URL
+        value: https://api.groq.com/openai/v1
       - key: OPENAI_API_KEY
-        sync: false
+        sync: false          # paste your Groq key (gsk_...)
       - key: OPENAI_MODEL
-        value: gpt-4o-mini
+        value: openai/gpt-oss-120b
       - key: OPENAI_SMART_MODEL
-        value: gpt-4o
-      - key: OPENAI_TTS_MODEL
-        value: gpt-4o-mini-tts
+        value: openai/gpt-oss-120b
+      # ---- voice input: Groq Whisper (same key) ----
+      - key: OPENAI_STT_API_KEY
+        sync: false          # same Groq key
+      - key: OPENAI_STT_BASE_URL
+        value: https://api.groq.com/openai/v1
       - key: OPENAI_TRANSCRIBE_MODEL
-        value: gpt-4o-mini-transcribe
+        value: whisper-large-v3-turbo
+      # ---- Gmail (Google Cloud OAuth client) ----
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false          # https://<your-render-url>/auth/google/callback
+      # ---- owner ----
       - key: OWNER_EMAIL
         sync: false

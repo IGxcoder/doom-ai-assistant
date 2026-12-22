@@ -6,6 +6,6 @@ import android.content.Intent;
 
 public class DoomReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
-        if (DoomApi.loggedIn(c)) DoomService.start(c);
+        try { if (DoomApi.loggedIn(c)) { DoomService.start(c); DoomKeepAlive.schedule(c); } } catch (Exception ignored) {}
     }
 }

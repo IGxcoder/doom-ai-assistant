@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function main() {
   const proc = spawn(EDGE, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', `--user-data-dir=${prof}`, '--window-size=1400,900', 'about:blank'], { stdio: 'ignore' });
   let target;
-  for (let i = 0; i < 40; i++) { try { const r = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`); const j = await r.json(); target = j.find(t => t.type === 'page'); if (target) break; } catch {} await sleep(400); }
+  for (let i = 0; i < 40; i++) { try { const r = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`); const j = await r.json(); target = j.find(t => t.type === 'page'); if (target) break; } catch { } await sleep(400); }
   if (!target) throw new Error('Edge CDP not available');
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
@@ -52,8 +52,8 @@ async function main() {
   await sleep(1500); const hasTask = await evalJs(`document.body.innerText.includes('QA test task')`); console.log('task added via UI:', hasTask);
   await shot('08-task-added');
   console.log('errors:', errors.length ? errors.join('\n') : 'none');
-  await send('Browser.close').catch(() => {});
-  try { proc.kill(); } catch {}
+  await send('Browser.close').catch(() => { });
+  try { proc.kill(); } catch { }
   process.exit(errors.length ? 2 : 0);
 }
 main().catch(e => { console.error('UI QA failed', e); process.exit(1); });

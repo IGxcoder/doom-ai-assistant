@@ -64,6 +64,14 @@ async function converse(conversationId, userText, { context = {}, speak = true }
   const actions = [];
   if (out.action && out.action.tool === 'doom_phone' && out.action.args) actions.push(out.action.args);
   if (Array.isArray(out.actions)) for (const a of out.actions) if (a && a.tool === 'doom_phone' && a.args) actions.push(a.args);
+  // Some models (e.g. gpt-oss on Groq) drop the "action" field and return {"open_app":{...}}
+  // directly. The phone's executor reads args.action, so fill it in from the single key.
+  const ACTION_KEYS = ['open_app', 'open', 'launch', 'open_url', 'tap', 'type', 'set_text', 'scroll', 'back', 'home', 'recents', 'notify', 'call', 'call_answer', 'call_end', 'call_reject', 'reply_call', 'speaker', 'screenshot', 'volume', 'volume_up', 'volume_down', 'mute', 'brightness', 'torch', 'media', 'battery', 'wifi', 'bluetooth', 'dnd', 'camera', 'lock', 'unlock', 'sleep', 'stay_awake', 'whatsapp', 'raw_shell', 'wait', 'read_screen'];
+  for (const a of actions) {
+    if (!a.action) {
+      for (const k of ACTION_KEYS) if (a[k] !== undefined) { a.action = k; if (a[k] && typeof a[k] === 'object') Object.assign(a, a[k]); else if (k === 'open_app' && typeof a[k] === 'string') a.app = a[k]; break; }
+    }
+  }
   const ids = [];
   for (const a of actions) ids.push(enqueueAE(a, conv.id, 'assistant'));
   return { conversationId: conv.id, reply, actions: ids, tool: actions[0] ? actions : null };

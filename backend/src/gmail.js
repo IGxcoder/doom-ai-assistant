@@ -6,17 +6,32 @@ const { google } = require('googleapis');
 const { db, save } = require('./memory');
 
 function configured() {
-  return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REFRESH_TOKEN);
+  return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && refreshToken());
+}
+// Refresh token may come from env OR from the OAuth connect flow (saved in the data dir).
+function refreshToken() {
+  if (process.env.GOOGLE_REFRESH_TOKEN) return process.env.GOOGLE_REFRESH_TOKEN;
+  try { return JSON.parse(require('fs').readFileSync(require('path').join(require('./memory').DATA_DIR, 'google.json'), 'utf8')).refreshToken || ''; } catch { return ''; }
+}
+function saveRefreshToken(tok) {
+  if (!tok) return;
+  const { DATA_DIR } = require('./memory');
+  require('fs').writeFileSync(require('path').join(DATA_DIR, 'google.json'), JSON.stringify({ refreshToken: tok, savedAt: Date.now() }), { mode: 0o600 });
 }
 function oauth() {
   const o = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/auth/google/callback');
-  o.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN });
+  o.setCredentials({ refresh_token: refreshToken() });
   return o;
 }
 function gmail() { return google.gmail({ version: 'v1', auth: oauth() }); }
 
-function authUrl() {
-  const o = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/auth/google/callback');
+function redirectUri(req) {
+  if (process.env.GOOGLE_REDIRECT_URI) return process.env.GOOGLE_REDIRECT_URI;
+  if (req && req.get && req.get('host')) return req.protocol + '://' + req.get('host') + '/auth/google/callback';
+  return 'http://localhost:3000/auth/google/callback';
+}
+function authUrl(req) {
+  const o = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, redirectUri(req));
   return o.generateAuthUrl({
     access_type: 'offline', prompt: 'consent',
     scope: [
@@ -98,4 +113,4 @@ async function scheduleViaCalendar(draft) {
   return ev.data.id;
 }
 
-module.exports = { configured, authUrl, oauth, sendMail, listInbox, composeLink, scheduleViaCalendar, buildRaw };
+module.exports = { configured, authUrl, oauth, sendMail, listInbox, composeLink, scheduleViaCalendar, buildRaw, refreshToken, saveRefreshToken, redirectUri };

@@ -59,7 +59,7 @@ export default function Settings({ toast, logout }) {
             <button className={'btn sm ' + (autoAnswer ? 'primary' : 'ghost')} onClick={toggleAuto}>{autoAnswer ? 'ON' : 'OFF'}</button>
           </div>
           <div className="row" style={{ justifyContent: 'space-between', marginTop: 12 }}>
-            <div><b style={{ color: '#eafff2' }}>Always Listening</b><div className="muted" style={{ fontSize: 12.5 }}>App khulte hi mic listening mode start ho jayega — bolo, DOOM kaam karega.</div></div>
+            <div><b style={{ color: '#eafff2' }}>Always Listening {alwaysListen && <span className="badge" style={{ marginLeft: 6 }}>{app.isListening() ? 'LISTENING' : 'starting…'}</span>}</b><div className="muted" style={{ fontSize: 12.5 }}>DOOM background me sunta rahega. Bolo “Doom, YouTube kholo” ya “Doom, call Mummy” — turant kaam karega (app band ho tab bhi).</div></div>
             <button className={'btn sm ' + (alwaysListen ? 'primary' : 'ghost')} onClick={toggleListen}>{alwaysListen ? 'ON' : 'OFF'}</button>
           </div>
         </div>

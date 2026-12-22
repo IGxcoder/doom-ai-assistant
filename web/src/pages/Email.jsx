@@ -21,6 +21,8 @@ export default function Email({ toast }) {
   const sel = drafts.find(d => d.id === selId) || null;
   useEffect(() => { if (sel) { setEditSubject(sel.appSubject || sel.subject || ''); setEditBody(sel.appBody || ''); setEditTo(sel.hrEmail || sel.to || ''); } }, [selId, sel?.appBody]);
 
+  const disconnectGmail = () => toast('Gmail disconnect karne ke liye Google account permissions revoke karo (myaccount.google.com/permissions)', false);
+  const connectGmail = async () => { try { const r = await get('/auth/google/url'); if (!r.url) return toast('Backend me GOOGLE_CLIENT_ID aur GOOGLE_CLIENT_SECRET env set karo (Google Cloud Console → OAuth client)', true); window.open(r.url, '_blank'); } catch (e) { toast(e.message, true); } };
   const scan = async () => {
     setScanning(true);
     try { const r = await post('/api/email/scan', { max: 20 }); toast(r.found ? `${r.found} HR/job email mile` : 'Koi naya HR email nahi mila'); await load(); if (r.items[0]) setSelId(r.items[0].id); }
@@ -83,8 +85,11 @@ export default function Email({ toast }) {
           </div>
           <div className="card" style={{ marginBottom: 16 }}>
             <div className="card-title">Email Scanner</div>
-            <p className="muted" style={{ margin: '0 0 12px', fontSize: 14 }}>{settings.gmail ? 'Gmail is connected — DOOM will scan your inbox for HR / hiring emails.' : 'Gmail not connected on server yet (Gmail API use karna ho to GOOGLE_* env set karo). Tum HR emails paste kar sakte ho — DOOM unhe detect karega.'}</p>
+            <p className="muted" style={{ margin: '0 0 12px', fontSize: 14 }}>{settings.gmail ? 'Gmail is connected — DOOM will scan your inbox for HR / hiring emails.' : 'Gmail not connected on server yet. "Connect Gmail" dabao (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET backend env me hone chahiye), ya HR emails paste karo.'}</p>
             <div className="row">
+              {settings.gmail
+                ? <button className="btn ghost" onClick={disconnectGmail}>Gmail connected ✔</button>
+                : <button className="btn sm" onClick={connectGmail}>Connect Gmail</button>}
               <button className="btn primary" onClick={scan} disabled={scanning}>{scanning ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />} Scan Inbox for HR Emails</button>
               <button className="btn ghost" onClick={() => setShowPaste(s => !s)}><Plus size={14} /> Paste Emails</button>
             </div>

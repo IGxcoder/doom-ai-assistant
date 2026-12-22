@@ -17,6 +17,7 @@ export const app = {
   openDeviceAdmin() { try { N && N.openDeviceAdmin(); } catch { } },
   setAutoAnswer(on) { try { N && N.setAutoAnswer(!!on); } catch { } },
   setAlwaysListen(on) { try { N && N.setAlwaysListen(!!on); } catch { } },
+  isListening() { try { return N ? !!N.isListening() : false; } catch { return false; } },
   startService() { try { N && N.startService(); } catch { } },
   stopService() { try { N && N.stopService(); } catch { } },
   requestPermissions() { try { N && N.requestPermissions(); } catch { } },

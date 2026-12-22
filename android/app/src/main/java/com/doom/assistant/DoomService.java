@@ -37,29 +37,44 @@ public class DoomService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!alive) { startForegroundCompat(); alive = true; worker = new Thread(this::loop, "doom-loop"); worker.start(); }
+        if (!alive) { startForegroundCompat(); alive = true; running = true; worker = new Thread(this::loop, "doom-loop"); worker.start(); }
+        try { DoomKeepAlive.schedule(this); } catch (Exception ignored) {}
+        // STICKY: Android restarts the service with null intent after killing it for memory.
         return START_STICKY;
     }
 
     private void startForegroundCompat() {
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        boolean listening = DoomApi.prefs(this).getBoolean("always_listen", false);
         Notification n = new NotificationCompat.Builder(this, DoomApp.CH_SERVICE)
                 .setSmallIcon(R.drawable.ic_doom).setContentTitle("DOOM is active")
-                .setContentText("Connected to your personal AI — listening for commands")
+                .setContentText(listening ? "Always listening — bolo 'Doom ...'" : "Connected to your personal AI — listening for commands")
                 .setOngoing(true).setPriority(NotificationCompat.PRIORITY_LOW).setContentIntent(pi).build();
         if (Build.VERSION.SDK_INT >= 34) {
             int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
-            try { startForeground(NOTIF_ID, n, type); } catch (Exception e) { startForeground(NOTIF_ID, n); }
+            if (listening) {
+                type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                try {
+                    // Android 14 requires the microphone FGS while it is in use, but the
+                    // microphone-only start happens on Android 14+ from a background context.
+                    startForeground(NOTIF_ID, n, type);
+                } catch (Exception e) { startForeground(NOTIF_ID, n); }
+            } else startForeground(NOTIF_ID, n, type);
         } else startForeground(NOTIF_ID, n);
     }
 
     private void loop() {
         int tick = 0;
+        boolean listenerOn = false;
         while (alive) {
             try {
                 if (!DoomApi.loggedIn(this)) { sleep(4000); continue; }
                 String server = DoomApi.base(this), token = DoomApi.token(this);
+                // Always-listening: start/stop the background speech recognizer based on the pref.
+                boolean wantListen = DoomApi.prefs(this).getBoolean("always_listen", false);
+                if (wantListen && !listenerOn) { listenerOn = true; DoomListener.start(this); }
+                else if (!wantListen && listenerOn) { listenerOn = false; DoomListener.stop(); }
                 // heartbeat
                 JSONObject ping = new JSONObject(); ping.put("battery", DeviceState.battery(this)); ping.put("charging", DeviceState.charging(this));
                 DoomApi.sync(server, token, "POST", "/api/device/ping", ping, 10000);
@@ -84,12 +99,26 @@ public class DoomService extends Service {
     private void sleep(long ms) { try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
 
     public static void start(Context c) {
+        DoomApi.prefs(c).edit().putBoolean("service_on", true).apply();
         Intent i = new Intent(c, DoomService.class);
         try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i); } catch (Exception e) { Log.w(TAG, "start failed " + e.getMessage()); }
     }
-    public static void stop(Context c) { c.stopService(new Intent(c, DoomService.class)); }
+    public static void stop(Context c) { DoomApi.prefs(c).edit().putBoolean("service_on", false).apply(); DoomKeepAlive.cancel(c); c.stopService(new Intent(c, DoomService.class)); }
 
-    @Override public void onDestroy() { alive = false; running = false; if (worker != null) worker.interrupt(); if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); super.onDestroy(); }
-    @Override public void onTaskRemoved(Intent rootIntent) { super.onTaskRemoved(rootIntent); if (DoomApi.loggedIn(this)) start(this); }
+    @Override public void onDestroy() {
+        alive = false; running = false; DoomListener.stop();
+        if (worker != null) worker.interrupt();
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        super.onDestroy();
+        // If the user did NOT turn the service off (it was killed by the OS/OEM), ask Android
+        // to bring it back. The periodic WorkManager job is the real safety net for 24x7.
+        if (DoomApi.loggedIn(this) && DoomApi.prefs(this).getBoolean("service_on", true)) {
+            try { DoomService.start(getApplicationContext()); } catch (Exception ignored) {}
+        }
+    }
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        if (DoomApi.loggedIn(this) && DoomApi.prefs(this).getBoolean("service_on", true)) start(this);
+    }
     @Override public IBinder onBind(Intent intent) { return null; }
 }
