@@ -16,22 +16,15 @@ services:
         sync: false          # set in dashboard → Vansham@2010 (ya strong password)
       - key: JWT_SECRET
         generateValue: true
-      # ---- AI: Groq (free, OpenAI-compatible) ----
+      # ---- AI: Google Gemini (OpenAI-compatible endpoint) ----
       - key: OPENAI_BASE_URL
-        value: https://api.groq.com/openai/v1
+        value: https://generativelanguage.googleapis.com/v1beta/openai/
       - key: OPENAI_API_KEY
-        sync: false          # paste your Groq key (gsk_...)
+        sync: false          # paste your Gemini API key (AIza...)
       - key: OPENAI_MODEL
-        value: openai/gpt-oss-120b
+        value: gemini-2.0-flash
       - key: OPENAI_SMART_MODEL
-        value: openai/gpt-oss-120b
-      # ---- voice input: Groq Whisper (same key) ----
-      - key: OPENAI_STT_API_KEY
-        sync: false          # same Groq key
-      - key: OPENAI_STT_BASE_URL
-        value: https://api.groq.com/openai/v1
-      - key: OPENAI_TRANSCRIBE_MODEL
-        value: whisper-large-v3-turbo
+        value: gemini-2.0-flash
       # ---- Gmail (Google Cloud OAuth client) ----
       - key: GOOGLE_CLIENT_ID
         sync: false
@@ -43,3 +36,11 @@ services:
       # ---- owner ----
       - key: OWNER_EMAIL
         sync: false
+      #
+      # ---- OPTIONAL: voice input (mic → text) ----
+      # Gemini has no /audio/transcriptions endpoint. If you want mic voice commands
+      # (e.g. background listening), add these 3 in the Render Environment tab manually:
+      #   OPENAI_STT_BASE_URL = https://api.groq.com/openai/v1
+      #   OPENAI_STT_API_KEY  = <your Groq key gsk_...>
+      #   OPENAI_TRANSCRIBE_MODEL = whisper-large-v3-turbo
+      # Without them, chat/tasks/email work fine — only mic transcription is off.
