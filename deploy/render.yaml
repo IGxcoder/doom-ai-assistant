@@ -37,8 +37,9 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
-      - key: GOOGLE_REDIRECT_URI
-        sync: false          # https://<your-render-url>/auth/google/callback
+      # GOOGLE_REDIRECT_URI is optional — the app derives it from the request host
+      # (https://<your-service>.onrender.com/auth/google/callback). Set it only if you use
+      # a custom domain. The callback URL must be added to the Google OAuth client.
       # ---- owner ----
       - key: OWNER_EMAIL
         sync: false
