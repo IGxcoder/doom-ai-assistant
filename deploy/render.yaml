@@ -25,14 +25,14 @@ services:
         value: gemini-2.0-flash
       - key: OPENAI_SMART_MODEL
         value: gemini-2.0-flash
-      # ---- Gmail (Google Cloud OAuth client) ----
-      - key: GOOGLE_CLIENT_ID
-        sync: false
-      - key: GOOGLE_CLIENT_SECRET
-        sync: false
-      # GOOGLE_REDIRECT_URI is optional — the app derives it from the request host
-      # (https://<your-service>.onrender.com/auth/google/callback). Set it only if you use
-      # a custom domain. The callback URL must be added to the Google OAuth client.
+      # ---- Gmail: App Password mode (SMTP send + IMAP inbox scan) ----
+      # Turn on 2-Step Verification on the Google account, create an App Password at
+      # myaccount.google.com/apppasswords, and paste both values here.
+      - key: GMAIL_USER
+        sync: false          # e.g. your.name@gmail.com
+      - key: GMAIL_APP_PASSWORD
+        sync: false          # 16-letter App Password (spaces optional)
+      # (Google Cloud OAuth client is optional — only needed if you want calendar events)
       # ---- owner ----
       - key: OWNER_EMAIL
         sync: false

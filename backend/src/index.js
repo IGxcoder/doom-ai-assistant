@@ -24,7 +24,7 @@ app.use(express.static(WEB_DIST, { index: false, maxAge: '1h' }));
 // ---------- health / config ----------
 app.get('/api/health', (req, res) => res.json({
   ok: true, name: 'DOOM', time: Date.now(),
-  ai: !!ai.key(), gmail: gmail.configured(),
+  ai: !!ai.key(), gmail: gmail.configured(), gmailMode: gmail.mode(),
   deviceOnline: (() => { const d = db.devices.find(x => x.id === 'device'); return d ? (Date.now() - d.lastSeen < 90000) : false; })(),
   version: '1.0.0'
 }));
@@ -43,7 +43,7 @@ app.get('/api/auth/me', authRequired, (req, res) => res.json({ user: { sub: req.
 // ---------- settings / profile / resume ----------
 app.get('/api/settings', authRequired, (req, res) => {
   const s = db.settings || {};
-  res.json({ profile: s.profile || {}, resumeName: s.resumeName || null, resumeSize: s.resumeBase64 ? Math.round(s.resumeBase64.length * 0.75) : 0, resumeBase64: s.resumeBase64 || null, hasOpenAI: !!ai.key(), gmail: gmail.configured() });
+  res.json({ profile: s.profile || {}, resumeName: s.resumeName || null, resumeSize: s.resumeBase64 ? Math.round(s.resumeBase64.length * 0.75) : 0, resumeBase64: s.resumeBase64 || null, hasOpenAI: !!ai.key(), gmail: gmail.configured(), gmailMode: gmail.mode() });
 });
 app.put('/api/settings', authRequired, (req, res) => {
   const b = req.body || {};

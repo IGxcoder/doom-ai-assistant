@@ -31,7 +31,7 @@ async function scanInbox({ max = 25, pasted } = {}) {
   let emails = [];
   if (pasted) emails = pasted;
   else if (gmail.configured()) emails = await gmail.listInbox(max);
-  else { const err = new Error('Gmail is not connected yet (GOOGLE_* env vars missing). Paste HR emails manually or connect Gmail.'); err.code = 'NO_GMAIL'; throw err; }
+  else { const err = new Error('Gmail is not connected yet (set GMAIL_USER + GMAIL_APP_PASSWORD, or GOOGLE_* OAuth). Paste HR emails manually or connect Gmail.'); err.code = 'NO_GMAIL'; throw err; }
 
   const results = [];
   for (const e of emails) {
