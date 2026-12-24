@@ -22,9 +22,9 @@ services:
       - key: OPENAI_API_KEY
         sync: false          # paste your Gemini API key (AIza...)
       - key: OPENAI_MODEL
-        value: gemini-2.0-flash
+        value: gemini-3.8-flash
       - key: OPENAI_SMART_MODEL
-        value: gemini-2.0-flash
+        value: gemini-3.8-flash
       # ---- Gmail: App Password mode (SMTP send + IMAP inbox scan) ----
       # Turn on 2-Step Verification on the Google account, create an App Password at
       # myaccount.google.com/apppasswords, and paste both values here.
