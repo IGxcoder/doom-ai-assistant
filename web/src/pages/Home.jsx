@@ -79,7 +79,13 @@ export default function Home({ toast, onChanged }) {
       await say(r.reply);
     } catch (e) {
       const msg = e.message || 'Network error';
-      const friendly = /credits|quota|429/i.test(msg) ? 'Master, mera OpenAI credit khatam ho gaya hai. OpenAI billing me credits add karo, phir DOOM phir se bolne lagega.' : msg;
+      const friendly = /credits|quota/i.test(msg)
+        ? 'Master, AI provider ka quota/credit khatam ho gaya hai. Provider dashboard me check karo.'
+        : /429|rate.?limit|too many/i.test(msg)
+          ? 'Master, abhi bahut requests ho gayi hain (rate limit). Thodi der baad dobara try karo.'
+          : /503|unavailable|high demand/i.test(msg)
+            ? 'Master, AI model abhi busy hai (high demand). Thodi der baad try karo.'
+            : msg;
       setMessages(m => [...m, { role: 'assistant', content: '⚠ ' + friendly }]);
       toast(friendly, true);
     } finally { setBusy(false); }
