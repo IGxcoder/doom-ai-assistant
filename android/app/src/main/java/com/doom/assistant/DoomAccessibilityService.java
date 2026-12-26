@@ -224,18 +224,28 @@ public class DoomAccessibilityService extends AccessibilityService {
                 notifySelf("DOOM", "Kaunsa app kholna hai, Master? App ka naam bolo.");
                 return;
             }
-            pkg = AppResolver.packageFor(query);
-            if (pkg == null || pkg.isEmpty()) pkg = AppResolver.packageByLabel(this, query);
         }
-        if (pkg != null && !pkg.isEmpty()) {
-            Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
-            if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED); launchIntent(li); return; }
-            Intent lp = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
-            if (lp != null) { lp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(lp); return; }
-        }
-        // Not found and not installed: do NOT fall back to a store / web search (it kept opening
-        // the OEM app store). Just tell the user the app was not found.
+        // Try candidates in order until one actually launches on THIS phone.
+        // (The hardcoded MAP has generic package names like com.android.camera2 — on Vivo/Oppo
+        //  the camera app has a different package, so we must fall through to label search.)
+        if (pkg != null && !pkg.isEmpty() && tryLaunchPackage(pkg)) return;
+        String byMap = AppResolver.packageFor(query);
+        if (byMap != null && !byMap.isEmpty() && !byMap.equals(pkg) && tryLaunchPackage(byMap)) return;
+        String byLabel = AppResolver.packageByLabel(this, query);
+        if (byLabel != null && !byLabel.isEmpty() && tryLaunchPackage(byLabel)) return;
+        // Not found and not installed: do NOT fall back to a store / web search.
         notifySelf("DOOM", "App nahi mila: " + query + ". Kya naam sahi hai, Master?");
+    }
+
+    /** Try to launch a package; returns true if it launched on this device. */
+    private boolean tryLaunchPackage(String pkg) {
+        try {
+            Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED); launchIntent(li); return true; }
+            Intent lp = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+            if (lp != null) { lp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(lp); return true; }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     private void doTap(JSONObject args) {

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -78,23 +79,40 @@ public class AppResolver {
         PackageManager pm = c.getPackageManager();
         Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> apps = pm.queryIntentActivities(main, 0);
-        // Pass 1: exact label match (case-insensitive)
+        if (apps == null) apps = new ArrayList<>();
+
+        // Build a snapshot of (label, package) — loadLabel can throw on some OEM apps.
+        List<String[]> list = new ArrayList<>();
         for (ResolveInfo ri : apps) {
-            String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
-            if (l.equals(q)) return ri.activityInfo.packageName;
+            try {
+                String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT).trim();
+                if (!l.isEmpty()) list.add(new String[]{l, ri.activityInfo.packageName});
+            } catch (Exception ignored) {}
         }
+
+        // Strip filler words the model/user may include: "open the Instagram app" -> "instagram"
+        String q2 = q.replaceAll("\\b(open|kholo|khol|app|the|please|mera|mere|phone|on|my|launch|start|click|do|kar)\\b", " ").replaceAll("\\s+", " ").trim();
+
+        // Pass 1: exact label match (query, then cleaned query)
+        for (String[] a : list) if (a[0].equals(q)) return a[1];
+        if (!q2.isEmpty() && !q2.equals(q)) for (String[] a : list) if (a[0].equals(q2)) return a[1];
         // Pass 2: label starts with the query (e.g. "youtube" -> "YouTube")
-        for (ResolveInfo ri : apps) {
-            String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
-            if (l.startsWith(q)) return ri.activityInfo.packageName;
-        }
+        for (String[] a : list) if (a[0].startsWith(q2.isEmpty() ? q : q2)) return a[1];
         // Pass 3: contains — only for reasonably long queries (>= 4 chars) AND never when the
         // query is a generic "store" word (that matched the OEM store like "vivo App Store"
         // / "Play Store" instead of the intended app).
-        if (q.length() >= 4 && !GENERIC.contains(q)) {
-            for (ResolveInfo ri : apps) {
-                String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
-                if (l.contains(q)) return ri.activityInfo.packageName;
+        String qs = q2.isEmpty() ? q : q2;
+        if (qs.length() >= 4 && !GENERIC.contains(qs)) {
+            for (String[] a : list) if (a[0].contains(qs)) return a[1];
+        }
+        // Pass 4: word-level match — e.g. "vivo gallery" -> app label "Gallery"; use the longest
+        // non-generic word (4+ chars) from the query and see if any label contains it as a word.
+        String[] words = qs.split("\\s+");
+        java.util.Arrays.sort(words, (a, b) -> Integer.compare(b.length(), a.length()));
+        for (String w : words) {
+            if (w.length() < 4 || GENERIC.contains(w)) continue;
+            for (String[] a : list) {
+                if ((" " + a[0] + " ").contains(" " + w + " ")) return a[1];
             }
         }
         return null;
