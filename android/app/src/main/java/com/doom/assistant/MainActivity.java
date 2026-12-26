@@ -105,6 +105,8 @@ public class MainActivity extends AppCompatActivity {
             web.loadUrl(start);
         }
 
+        // Auto-detect contacts: new numbers / renamed contacts are picked up on the fly.
+        try { ContactHelper.watchChanges(this); } catch (Exception ignored) {}
         requestRuntimePermissions();
         if (DoomApi.loggedIn(this)) { DoomService.start(this); TaskReminderReceiver.syncTasks(this); }
         handleIntent(getIntent());

@@ -34,6 +34,8 @@ public class DoomService extends Service {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DOOM::service");
         wakeLock.acquire();
+        // Auto-detect new numbers / renamed contacts even when the activity is not open.
+        try { ContactHelper.watchChanges(this); } catch (Exception ignored) {}
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {

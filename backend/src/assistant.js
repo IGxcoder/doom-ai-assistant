@@ -29,7 +29,15 @@ const DOOM_SYSTEM = `You are DOOM — the personal AI assistant (like JARVIS, bu
   - media {key:"play"|"pause"|"next"|"prev"}
   - battery; wifi {on:true|false}; bluetooth {on:true|false}; dnd
   - camera; lock; unlock; sleep; stay_awake
+     "open the lock" / "unlock karo" / "lock kholo" -> {"action":"unlock"}
+     "lock karo" / "phone lock" -> {"action":"lock"}
   - whatsapp {contact:"Name", message:"..."} (opens WhatsApp chat and sends)
+  - search {query:"...", app:"YouTube"|"Play Store"|"Google"|"Amazon"|"Flipkart"|"Maps"|""}
+     For "search <X> on YouTube", "YouTube pe <X> search karo", "<X> dhundho" etc.
+     app empty -> web/Google search.
+  - download {query:"...", app:""}
+     For "download <X>", "<X> download karo" -> Play Store search for the item
+     (if Master names a specific place like "photo download", just pass query).
   - open_url {url:""}
   - raw_shell {cmd:"..."} (only if nothing else fits)
   - reply_call {text:"..."} (speak/say this text during a call)
@@ -74,7 +82,7 @@ async function converse(conversationId, userText, { context = {}, speak = true }
   if (Array.isArray(out.actions)) for (const a of out.actions) if (a && a.tool === 'doom_phone' && a.args) actions.push(a.args);
   // Some models (e.g. gpt-oss on Groq) drop the "action" field and return {"open_app":{...}}
   // directly. The phone's executor reads args.action, so fill it in from the single key.
-  const ACTION_KEYS = ['open_app', 'open', 'launch', 'open_url', 'tap', 'type', 'set_text', 'scroll', 'back', 'home', 'recents', 'notify', 'call', 'call_answer', 'call_end', 'call_reject', 'reply_call', 'speaker', 'screenshot', 'volume', 'volume_up', 'volume_down', 'mute', 'brightness', 'torch', 'media', 'battery', 'wifi', 'bluetooth', 'dnd', 'camera', 'lock', 'unlock', 'sleep', 'stay_awake', 'whatsapp', 'raw_shell', 'wait', 'read_screen'];
+  const ACTION_KEYS = ['open_app', 'open', 'launch', 'open_url', 'tap', 'type', 'set_text', 'scroll', 'back', 'home', 'recents', 'notify', 'call', 'call_answer', 'call_end', 'call_reject', 'reply_call', 'speaker', 'screenshot', 'volume', 'volume_up', 'volume_down', 'mute', 'brightness', 'torch', 'media', 'battery', 'wifi', 'bluetooth', 'dnd', 'camera', 'lock', 'unlock', 'sleep', 'stay_awake', 'whatsapp', 'search', 'download', 'raw_shell', 'wait', 'read_screen'];
   for (const a of actions) {
     if (!a.action) {
       for (const k of ACTION_KEYS) if (a[k] !== undefined) { a.action = k; if (a[k] && typeof a[k] === 'object') Object.assign(a, a[k]); else if (k === 'open_app' && typeof a[k] === 'string') a.app = a[k]; break; }

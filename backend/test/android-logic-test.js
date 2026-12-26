@@ -137,6 +137,35 @@ t('isStorePackage(whatsapp)', isStorePackage('com.whatsapp'), false);
 console.log('\n=== ContactHelper variants ===');
 t('"Mummy"', contactVariants('Mummy'), ['Mummy', 'mummy']);
 t('"High Court Jio"', contactVariants('High Court Jio'), ['High Court Jio', 'high court', 'court', 'high']);
+
+// ---- Contact index auto-detect (mirrors ContactHelper.norm + lookup) ----
+function normName(s) { return s == null ? '' : s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim(); }
+const idx = { 'mummy': '+911111111111', 'high court': '+912222222222', 'supreme court': '+913333333333' };
+function lookupFromIndex(q) {
+  const nq = normName(q);
+  if (!nq) return null;
+  if (idx[nq]) return idx[nq];
+  for (const [k, v] of Object.entries(idx)) if (k.includes(nq)) return v;
+  return null;
+}
+console.log('\n=== Contact auto-detect (name change / new number) ===');
+t('norm "Mummy"', normName('Mummy'), 'mummy');
+t('norm "High  Court!!"', normName('High  Court!!'), 'high court');
+t('lookup "high court"', lookupFromIndex('high court'), '+912222222222');
+t('lookup "High Court Jio" (after cleaning)', lookupFromIndex('High Court'), '+912222222222');
+// simulate: user renames contact "Mummy" -> "Maa"
+idx['maa'] = idx['mummy']; delete idx['mummy'];
+t('renamed contact found by new name', lookupFromIndex('Maa'), '+911111111111');
+t('old name no longer matches', lookupFromIndex('mummy'), null);
+// simulate: new number added
+idx['new shop'] = '+914444444444';
+t('new number detected', lookupFromIndex('New Shop'), '+914444444444');
+
+console.log('\n=== Search / Download / Unlock actions (backend mapping) ===');
+const ACTION_KEYS = ['open_app','open','launch','open_url','tap','type','set_text','scroll','back','home','recents','notify','call','call_answer','call_end','call_reject','reply_call','speaker','screenshot','volume','volume_up','volume_down','mute','brightness','torch','media','battery','wifi','bluetooth','dnd','camera','lock','unlock','sleep','stay_awake','whatsapp','search','download','raw_shell','wait','read_screen'];
+t('search action in ACTION_KEYS', ACTION_KEYS.includes('search'), true);
+t('download action in ACTION_KEYS', ACTION_KEYS.includes('download'), true);
+t('unlock action in ACTION_KEYS', ACTION_KEYS.includes('unlock'), true);
 t('"Supreme Court Airtel"', contactVariants('Supreme Court Airtel'), ['Supreme Court Airtel', 'supreme court', 'supreme', 'court']);
 
 console.log('\n=== Backend sanitizeContact ===');

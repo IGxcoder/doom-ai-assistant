@@ -20,6 +20,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.ContactsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
@@ -37,6 +38,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * The hands of DOOM. Executes a JSON "args" object: tap / type / open app / scroll / screenshot /
@@ -184,9 +186,11 @@ public class DoomAccessibilityService extends AccessibilityService {
                 case "camera": startLaunch(this, getPackageManager().getLaunchIntentForPackage("com.android.camera2") != null ? getPackageManager().getLaunchIntentForPackage("com.android.camera2") : getPackageManager().getLaunchIntentForPackage("com.android.camera")); break;
                 case "lock": LockReceiver.lockNow(this); break;
                 case "sleep": LockReceiver.lockNow(this); break;
-                case "unlock": LockReceiver.unlock(this); break;
+                case "unlock": doUnlock(); break;
                 case "stay_awake": LockReceiver.stayAwake(this, args.optBoolean("on", true)); break;
                 case "whatsapp": doWhatsApp(args.optString("contact", ""), args.optString("message", "")); break;
+                case "search": doSearch(args.optString("query", args.optString("text", "")), args.optString("app", "")); break;
+                case "download": doDownload(args.optString("query", args.optString("text", "")), args.optString("app", "")); break;
                 case "raw_shell": break;
                 case "wait": Thread.sleep(Math.min(8000, args.optLong("ms", 1000))); break;
                 case "read_screen": {
@@ -289,6 +293,94 @@ public class DoomAccessibilityService extends AccessibilityService {
         PendingIntent pi = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new NotificationCompat.Builder(this, DoomApp.CH_ALERTS).setSmallIcon(R.drawable.ic_doom).setContentTitle(title).setContentText(text).setStyle(new NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(pi).build();
         NotificationManager nm = getSystemService(NotificationManager.class); nm.notify((int) (System.currentTimeMillis() % 100000), n);
+    }
+
+    /**
+     * Search: "search <X> on YouTube" -> opens YouTube and runs the search; no app -> web search.
+     */
+    private void doSearch(String query, String app) {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) return;
+        String a = app == null ? "" : app.trim().toLowerCase(Locale.ROOT);
+        if (a.isEmpty() && q.contains(" on ")) {
+            // "<query> on <app>"
+            int idx = q.toLowerCase(Locale.ROOT).lastIndexOf(" on ");
+            if (idx > 0) { a = q.substring(idx + 4).trim(); q = q.substring(0, idx).trim(); }
+        }
+        if (a.isEmpty()) {
+            // no app mentioned -> system/web search
+            Intent i = new Intent(android.content.Intent.ACTION_WEB_SEARCH);
+            i.putExtra(android.app.SearchManager.QUERY, q); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            launchIntent(i); return;
+        }
+        if (a.contains("youtube")) {
+            // open YouTube, then search inside it: https://www.youtube.com/results?search_query=...
+            try { launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (Exception ignored) {}
+        }
+        if (a.contains("play store") || a.equals("playstore") || a.equals("store")) {
+            try { launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (Exception ignored) {}
+        }
+        if (a.contains("amazon")) {
+            try { launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.amazon.in/s?k=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (Exception ignored) {}
+        }
+        if (a.contains("flipkart")) {
+            try { launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.flipkart.com/search?q=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (Exception ignored) {}
+        }
+        if (a.contains("maps") || a.contains("google maps")) {
+            try { launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (Exception ignored) {}
+        }
+        // generic: open the app then type into its search box (best-effort)
+        doOpenApp(a, "");
+        nosleep(1800);
+        doType(q);
+        // try to hit a visible "search" / "go" button, else leave it for the user
+        nosleep(400);
+        try {
+            List<AccessibilityNodeInfo> btn = findAll(root(), "search");
+            if (btn.isEmpty()) btn = findAll(root(), "Search");
+            if (!btn.isEmpty()) btn.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * Download: opens the appropriate store/search page for the item.
+     * e.g. "download WhatsApp" -> Play Store app page; "download this song" -> YouTube search.
+     */
+    private void doDownload(String query, String app) {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) return;
+        // best effort: check if the query looks like an app -> Play Store search
+        try {
+            launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        } catch (Exception ignored) {}
+        try { launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) {}
+    }
+
+    /**
+     * Unlock: wake the screen, dismiss the keyguard (if allowed), and bring DOOM's UI up so
+     * the user can use the phone immediately after "open the lock".
+     */
+    private void doUnlock() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "DOOM::unlock");
+                wl.acquire(5000);
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+                if (km != null && km.isKeyguardLocked()) km.requestDismissKeyguard(null, null);
+            }
+        } catch (Exception ignored) {}
+        // Bring DOOM up (it has setShowWhenLocked + requestDismissKeyguard in MainActivity)
+        try {
+            Intent i = new Intent(this, MainActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            launchIntent(i);
+        } catch (Exception ignored) {}
     }
 
     private void doCall(String number, String contact) {

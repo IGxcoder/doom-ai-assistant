@@ -17,7 +17,7 @@ const section = (t) => console.log('\n=== ' + t + ' ===');
   const H = { 'Content-Type': 'application/json' };
   const api = async (path, method = 'GET', body, token) => {
     const r = await fetch(BASE + path, { method, headers: { ...H, ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
-    let j = null; try { j = await r.json(); } catch {}
+    let j = null; try { j = await r.json(); } catch { }
     return { status: r.status, body: j, text: j ? '' : await r.text().catch(() => '') };
   };
 
@@ -66,6 +66,12 @@ const section = (t) => console.log('\n=== ' + t + ' ===');
     ['Doom, home button dabao', 'home', () => true],
     ['Doom, back dabao', 'back', () => true],
     ['Doom, open https://example.com', 'open_url', a => /example\.com/.test(a.url || '')],
+    ['Doom, search lofi song on YouTube', 'search', a => /lofi/i.test(a.query || '')],
+    ['Doom, search best headphones on Flipkart', 'search', a => /headphones/i.test(a.query || '')],
+    ['Doom, download WhatsApp', 'download', a => /whatsapp/i.test(a.query || '')],
+    ['Doom, open the lock', 'unlock', () => true],
+    ['Doom, unlock karo', 'unlock', () => true],
+    ['Doom, lock karo', 'lock', () => true],
   ];
   for (const [say, exp, argOk] of phoneCases) {
     r = await api('/api/chat', 'POST', { message: say, conversationId: 'ft_cmd' }, token);

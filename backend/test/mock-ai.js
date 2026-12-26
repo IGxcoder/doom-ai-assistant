@@ -2,6 +2,14 @@
 const http = require('http');
 
 const RULES = [
+  // ---- Search / Download (must come BEFORE the generic open-app rule) ----
+  { re: /(?:search|dhundo|dhoondho|dhundh\w*)\s*(?:for)?\s*(.+?)(?:\s+(?:on|pe|par|mein)\s+(.+))?$/i,
+    map: m => ({ reply: 'Searching, Master.', action: { tool: 'doom_phone', args: { action: 'search', query: (m[1] || '').trim(), app: (m[2] || '').trim() } } }) },
+  { re: /(?:download|daal do|daaldo)\s*(.+)/i,
+    map: m => ({ reply: 'Downloading, Master.', action: { tool: 'doom_phone', args: { action: 'download', query: m[1].trim() } } }) },
+  // ---- Unlock / lock ----
+  { re: /(?:open\s+the\s+lock|unlock|lock\s+kholo|khol\s+do\s+lock|lock\s+open)/i, map: () => ({ reply: 'Unlocking, Master.', action: { tool: 'doom_phone', args: { action: 'unlock' } } }) },
+  { re: /\block\s*(karo|lagao|kar|do)?\b/i, map: () => ({ reply: 'Locking, Master.', action: { tool: 'doom_phone', args: { action: 'lock' } } }) },
   // ---- WhatsApp ----
   { re: /whatsapp.*?(?:pe|par|ko)\s+([^\s]+)\s+ko\s+(?:message|msg|text)\s+(?:bhej\w*|send\w*)?\s*(.*)$/i,
     map: m => ({ reply: 'WhatsApp ready, Master.', action: { tool: 'doom_phone', args: { action: 'whatsapp', contact: m[1].trim(), message: (m[2] || 'hello').trim() || 'hello' } } }) },
@@ -26,10 +34,10 @@ const RULES = [
   { re: /wifi\s*(on|off)|wi-fi\s*(on|off)/i, map: m => ({ reply: 'WiFi set, Master.', action: { tool: 'doom_phone', args: { action: 'wifi', on: !/off/i.test(m[0]) } } }) },
   { re: /bluetooth\s*(on|off)/i, map: m => ({ reply: 'Bluetooth set, Master.', action: { tool: 'doom_phone', args: { action: 'bluetooth', on: !/off/i.test(m[0]) } } }) },
   { re: /music\s*(play)?|gaana\s*(chalao|play)|song\s*(play|chalao)/i, map: () => ({ reply: 'Playing music, Master.', action: { tool: 'doom_phone', args: { action: 'media', key: 'play' } } }) },
-  { re: /lock\s*(karo|lagao)?/i, map: () => ({ reply: 'Locking, Master.', action: { tool: 'doom_phone', args: { action: 'lock' } } }) },
   { re: /scroll\s*(down|up)?/i, map: m => ({ reply: 'Scrolling, Master.', action: { tool: 'doom_phone', args: { action: 'scroll', direction: (m[1] || 'down') } } }) },
   { re: /(?:home|back|recents?)\s*(j\w*|karo|button)?/i, map: m => ({ reply: 'Done, Master.', action: { tool: 'doom_phone', args: { action: /back/i.test(m[0]) ? 'back' : /recents/i.test(m[0]) ? 'recents' : 'home' } } }) },
   { re: /open\s+(https?:\/\/\S+|www\.\S+)/i, map: m => ({ reply: 'Opening link, Master.', action: { tool: 'doom_phone', args: { action: 'open_url', url: m[1] } } }) },
+
   // ---- Email ----
   { re: /\b(email|mail|HR|job|apply|application)\b/i, map: () => ({ reply: 'Email task noted, Master.', action: null }) },
 ];
