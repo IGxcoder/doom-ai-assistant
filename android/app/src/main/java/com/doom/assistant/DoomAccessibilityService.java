@@ -48,10 +48,56 @@ public class DoomAccessibilityService extends AccessibilityService {
     private CameraManager.TorchCallback torchCb;
     private boolean torchOn = false;
 
+    private long lastVolKeyDown = 0; // debounce for volume-key wake
+
     @Override protected void onServiceConnected() { super.onServiceConnected(); instance = this; }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
     @Override public void onDestroy() { instance = null; super.onDestroy(); }
+
+    /**
+     * Volume-key wake: pressing & holding BOTH volume keys (or double-pressing one) starts the
+     * one-shot voice listen. Returns false so the system still handles volume normally.
+     */
+    @Override protected boolean onKeyEvent(KeyEvent event) {
+        try {
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    long now = System.currentTimeMillis();
+                    // Both keys down within 600ms = wake. Also a single long-press (>700ms) wakes.
+                    boolean otherDown = code == KeyEvent.KEYCODE_VOLUME_UP
+                            ? (now - volDownLast < 600)
+                            : (now - volUpLast < 600);
+                    if (otherDown && now - lastVolKeyDown > 1500) {
+                        lastVolKeyDown = now;
+                        triggerVoiceWake();
+                    }
+                    if (code == KeyEvent.KEYCODE_VOLUME_UP) volUpLast = now; else volDownLast = now;
+                } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                    long held = System.currentTimeMillis() - (code == KeyEvent.KEYCODE_VOLUME_UP ? volUpLast : volDownLast);
+                    if (held >= 700 && System.currentTimeMillis() - lastVolKeyDown > 1500) {
+                        lastVolKeyDown = System.currentTimeMillis();
+                        triggerVoiceWake();
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false; // let the system handle volume changes normally
+    }
+    private long volUpLast = 0, volDownLast = 0;
+
+    /** Start a one-shot listening session (does not require Always Listening to be on). */
+    private void triggerVoiceWake() {
+        try {
+            if (DoomApi.prefs(this).getBoolean("always_listen", false)) {
+                // Always listening is already running: just nudge it to listen now.
+                DoomListener.wakeNow(this);
+            } else {
+                DoomListener.listenOnce(this);
+            }
+        } catch (Exception e) { /* ignore */ }
+    }
 
     public static boolean enabled(Context c) {
         try {
@@ -227,10 +273,18 @@ public class DoomAccessibilityService extends AccessibilityService {
     private void doCall(String number, String contact) {
         String num = number;
         if ((num == null || num.isEmpty()) && contact != null && !contact.isEmpty()) num = ContactHelper.lookupNumber(this, contact);
-        if (num == null || num.isEmpty()) { notifySelf("DOOM", "Contact/number nahi mila: " + contact); return; }
+        if (num == null || num.isEmpty()) {
+            // Nothing found — tell the user clearly and open the dialer so they can call manually.
+            notifySelf("DOOM", "Contact/number nahi mila: " + contact);
+            try { Intent d = new Intent(Intent.ACTION_DIAL); d.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(d); } catch (Exception ignored) {}
+            return;
+        }
         num = num.replaceAll("\\s+", "");
         Intent i = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(num))); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try { launchIntent(i); } catch (Exception e) { Intent d = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(num))); d.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(d); }
+        try { launchIntent(i); } catch (Exception e) {
+            // ACTION_CALL failed (e.g. CALL_PHONE permission denied) -> open dialer with the number pre-filled.
+            try { Intent d = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(num))); d.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(d); } catch (Exception ignored) {}
+        }
     }
 
     private void answerCall() {

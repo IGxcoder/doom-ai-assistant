@@ -46,11 +46,35 @@ public class DoomListener {
     private static Handler main; // main looper handler
     private static Context appCtx;
     private static boolean awaitingWake = true; // after wake word is heard, accept command directly too
-    private static final long AWAIT_COMMAND_TIMEOUT_MS = 6000;
+    private static final long AWAIT_COMMAND_TIMEOUT_MS = 12000; // wait longer for full command (e.g. "call High Court Jio number")
     private static Runnable awaitTimeout;
+    /** true while a one-shot listen (volume key) is active — accepts speech without the wake word. */
+    private static volatile boolean oneShot = false;
+    /** true once the user started speaking — we don't cut them off on silence mid-sentence. */
+    private static volatile boolean userSpoke = false;
 
     public static boolean isRunning() {
         return running;
+    }
+
+    /** Called when the volume-key wake fires while Always Listening is already running. */
+    public static void wakeNow(Context c) {
+        if (!running) { listenOnce(c); return; }
+        appCtx = c.getApplicationContext();
+        if (main == null) main = new Handler(Looper.getMainLooper());
+        oneShot = true; awaitingWake = false; busy = false; userSpoke = false;
+        main.post(() -> { if (recognizer != null) { try { recognizer.cancel(); } catch (Exception ignored) {} } safeStartListening(); });
+    }
+
+    /** One-shot listen (volume keys) — works even when Always Listening is OFF. */
+    public static synchronized void listenOnce(Context c) {
+        appCtx = c.getApplicationContext();
+        if (main == null) main = new Handler(Looper.getMainLooper());
+        if (!hasPermission(appCtx)) { Log.w(TAG, "RECORD_AUDIO permission missing"); return; }
+        if (!SpeechRecognizer.isRecognitionAvailable(appCtx)) { Log.w(TAG, "Speech recognition not available"); return; }
+        oneShot = true; awaitingWake = false; busy = false; userSpoke = false; running = true;
+        main.post(DoomListener::createAndListen);
+        Log.i(TAG, "one-shot listen started (volume key)");
     }
 
     public static synchronized void start(Context c) {
@@ -67,6 +91,7 @@ public class DoomListener {
             return;
         }
         running = true;
+        oneShot = false;
         awaitingWake = true;
         main.post(DoomListener::createAndListen);
         Log.i(TAG, "background listener started");
@@ -129,6 +154,7 @@ public class DoomListener {
 
                 @Override
                 public void onBeginningOfSpeech() {
+                    userSpoke = true;
                 }
 
                 @Override
@@ -145,7 +171,19 @@ public class DoomListener {
 
                 @Override
                 public void onError(int error) {
-                    // 7 = NO_MATCH, 6 = SPEECH_TIMEOUT, 5 = CLIENT, 8 = RECOGNIZER_BUSY
+                    // 7 = NO_MATCH, 6 = SPEECH_TIMEOUT, 5 = CLIENT, 8 = RECOGNIZER_BUSY, 9 = PERMISSION
+                    // In one-shot mode or while awaiting a command, a silence timeout should NOT end
+                    // the session — keep listening until the user actually speaks (or cancel).
+                    if (oneShot && !userSpoke && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                        scheduleRestart(RESTART_DELAY_MS);
+                        return;
+                    }
+                    if (!awaitingWake && !userSpoke && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                        scheduleRestart(RESTART_DELAY_MS);
+                        return;
+                    }
+                    // For a one-shot listen that did produce speech but no result, end the session.
+                    if (oneShot && userSpoke) { endOneShot(); return; }
                     scheduleRestart(RESTART_DELAY_MS);
                 }
 
@@ -165,6 +203,8 @@ public class DoomListener {
                     if (text != null && !text.isEmpty() && wakeIndex(text) >= 0 && awaitingWake && !busy) {
                         Log.i(TAG, "wake word in partial: " + text);
                     }
+                    // Mark that the user has started speaking (so silence no longer cuts them off)
+                    if (text != null && !text.trim().isEmpty()) userSpoke = true;
                 }
 
                 @Override
@@ -188,8 +228,10 @@ public class DoomListener {
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN");
             i.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false);
             i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L);
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L);
+            // Give the user plenty of time to finish a full command (e.g. "call High Court Jio number")
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L);
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L);
             recognizer.startListening(i);
         } catch (Exception e) {
             Log.w(TAG, "startListening failed: " + e.getMessage());
@@ -233,6 +275,24 @@ public class DoomListener {
         if (text.isEmpty())
             return;
 
+        // One-shot (volume key): accept the full spoken text as the command — no wake word needed.
+        if (oneShot) {
+            String cmd = text;
+            int wi0 = wakeIndex(text);
+            if (wi0 >= 0) {
+                String lower0 = text.toLowerCase(Locale.ROOT);
+                int start0 = wi0;
+                for (String w : WAKE_WORDS) if (lower0.startsWith(w, start0)) { start0 += w.length(); break; }
+                cmd = text.substring(Math.min(start0, text.length())).replaceAll("^[,\\s]+", "").trim();
+            }
+            if (cmd.isEmpty()) { userSpoke = false; return; }
+            Log.i(TAG, "one-shot command heard: " + cmd);
+            endOneShot();
+            busy = true;
+            sendToBackend(cmd);
+            return;
+        }
+
         int wi = wakeIndex(text);
         String command = null;
         if (wi >= 0) {
@@ -270,6 +330,15 @@ public class DoomListener {
         Log.i(TAG, "command heard: " + command);
         busy = true;
         sendToBackend(command);
+    }
+
+    /** Finish a one-shot listen session: if Always Listening pref is off, stop the listener entirely. */
+    private static void endOneShot() {
+        oneShot = false; userSpoke = false;
+        if (appCtx != null && !DoomApi.prefs(appCtx).getBoolean("always_listen", false)) {
+            // keep the listener running only until the command is processed; stop after idle restart
+            if (main != null) main.postDelayed(() -> { if (!oneShot && !busy && appCtx != null && !DoomApi.prefs(appCtx).getBoolean("always_listen", false)) stop(); }, 9000);
+        }
     }
 
     private static void sendToBackend(String command) {

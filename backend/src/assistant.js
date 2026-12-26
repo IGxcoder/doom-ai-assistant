@@ -13,6 +13,11 @@ const DOOM_SYSTEM = `You are DOOM — the personal AI assistant (like JARVIS, bu
   - type {text:"hello"} or set_text {text:""}
   - scroll {direction:"down"|"up"}; back; home; recents; notify {title,text}
   - call {number:"+91..."} or call {contact:"Mummy"}
+     IMPORTANT: if Master says "call <place/name> on Jio/Airtel/BSNL number", "<name> number laga do",
+     "<name> ko phone karo", etc. — do NOT invent digits. Use call {contact:"<the spoken name WITHOUT
+     the words number/no/jio/airtel/sim/call>", e.g. "High Court" for "call High Court Jio number",
+     "Supreme Court" for "Supreme Court Airtel number laga do"}. The phone searches contacts and the
+     call log for that name. Never guess digits.
   - call_answer; call_end; call_reject; speaker {on:true}
   - screenshot {description:""}
   - volume {level:0..100} or volume_up / volume_down / mute
@@ -70,6 +75,15 @@ async function converse(conversationId, userText, { context = {}, speak = true }
   for (const a of actions) {
     if (!a.action) {
       for (const k of ACTION_KEYS) if (a[k] !== undefined) { a.action = k; if (a[k] && typeof a[k] === 'object') Object.assign(a, a[k]); else if (k === 'open_app' && typeof a[k] === 'string') a.app = a[k]; break; }
+    }
+    // Clean contact names: models often echo filler words from speech, e.g.
+    // "High Court Jio number" -> the phone should search for "High Court".
+    if (a.action === 'call' && a.contact && !a.number) {
+      const cleaned = String(a.contact)
+        .replace(/\b(jio|airtel|vodafone|vi|bsnl|idea|jiofiber|sim|sim1|sim2|number|no|phone|call|dial|karo|kar|do|laga|lagao|mila|mile|ka|ki|ke|ko|doom|jarvis|please|master)\b/gi, ' ')
+        .replace(/[,\.!?;]+/g, ' ')
+        .replace(/\s+/g, ' ').trim();
+      if (cleaned) a.contact = cleaned;
     }
   }
   const ids = [];

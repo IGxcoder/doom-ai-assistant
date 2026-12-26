@@ -43,10 +43,25 @@ public class AppResolver {
 
     public static String packageFor(String name) {
         if (name == null) return null; String k = name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        if (k.isEmpty()) return null;
+        // exact match first (e.g. "youtube", "whatsapp", "play store")
         if (MAP.containsKey(k)) return MAP.get(k);
-        // partial match
-        for (Map.Entry<String, String> e : MAP.entrySet()) if (k.contains(e.getKey()) || e.getKey().contains(k)) return e.getValue();
-        if (k.contains("com.")) return k;
+        // if the model sent a full package name like com.whatsapp / com.google.android.youtube
+        if (k.startsWith("com.") && k.contains(".")) return k;
+        // second pass: the spoken text may contain the app name, e.g. "open youtube app"
+        // or "kholo youtube" — ONLY accept a map key of 4+ chars that appears as a whole word,
+        // so short keys like "wa"/"yt"/"fb" don't match random words and "store" doesn't
+        // hijack every phrase (that was making it open Play Store instead of the right app).
+        String cleaned = k.replaceAll("\\b(open|kholo|khol|app|the|please|mera|mere|phone|on|my|launch|start|click)\\b", " ").replaceAll("\\s+", " ").trim();
+        if (MAP.containsKey(cleaned)) return MAP.get(cleaned);
+        String best = null; int bestLen = 0;
+        for (Map.Entry<String, String> e : MAP.entrySet()) {
+            String key = e.getKey();
+            if (key.length() < 3) continue;
+            boolean wordMatch = (" " + cleaned + " ").contains(" " + key + " ");
+            if (wordMatch && key.length() > bestLen) { best = e.getValue(); bestLen = key.length(); }
+        }
+        if (best != null) return best;
         return null;
     }
 
@@ -58,11 +73,29 @@ public class AppResolver {
     /** Search installed apps (launcher activities) for a matching label — used when map misses. */
     public static String packageByLabel(Context c, String label) {
         if (label == null) return null;
+        String q = label.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) return null;
         PackageManager pm = c.getPackageManager();
         Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> apps = pm.queryIntentActivities(main, 0);
-        String q = label.toLowerCase(Locale.ROOT);
-        for (ResolveInfo ri : apps) { String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT); if (l.equals(q) || l.contains(q)) return ri.activityInfo.packageName; }
+        // Pass 1: exact label match (case-insensitive)
+        for (ResolveInfo ri : apps) {
+            String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
+            if (l.equals(q)) return ri.activityInfo.packageName;
+        }
+        // Pass 2: label starts with the query (e.g. "youtube" -> "YouTube")
+        for (ResolveInfo ri : apps) {
+            String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
+            if (l.startsWith(q)) return ri.activityInfo.packageName;
+        }
+        // Pass 3: contains — only for reasonably long queries (>= 4 chars) so "store" or
+        // "app" does not match random built-in packages like Play Store / App Store.
+        if (q.length() >= 4) {
+            for (ResolveInfo ri : apps) {
+                String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
+                if (l.contains(q)) return ri.activityInfo.packageName;
+            }
+        }
         return null;
     }
 }
