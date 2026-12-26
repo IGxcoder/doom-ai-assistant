@@ -207,24 +207,35 @@ public class DoomAccessibilityService extends AccessibilityService {
 
     private void doOpen(JSONObject args) {
         String target = args.optString("target", args.optString("app", args.optString("url", "")));
-        if (target.startsWith("http") || target.contains(".com/") || target.contains(".")) { start("android.intent.action.VIEW", Uri.parse(target.startsWith("http") ? target : "https://" + target)); }
-        else doOpenApp(target, args.optString("package", ""));
+        String t = target == null ? "" : target.trim();
+        // A package name like com.whatsapp is an app, not a website.
+        boolean looksLikePackage = t.startsWith("com.") || t.startsWith("org.") || t.startsWith("net.") || t.startsWith("in.") || t.startsWith("io.");
+        if (!looksLikePackage && (t.startsWith("http") || t.contains(".com/") || t.contains("."))) {
+            start("android.intent.action.VIEW", Uri.parse(t.startsWith("http") ? t : "https://" + t));
+        } else doOpenApp(t, args.optString("package", ""));
     }
 
     private void doOpenApp(String app, String pkg) {
         String query = (app == null ? "" : app).trim();
-        if (pkg == null || pkg.isEmpty()) pkg = AppResolver.packageFor(query);
-        if (pkg == null || pkg.isEmpty()) pkg = AppResolver.packageByLabel(this, query);
+        // Do NOT auto-open any app store (Play Store / vivo App Store) when the app name is missing
+        // or generic — that was why "open <app>" landed on the store. Ask the user instead.
+        if (pkg == null || pkg.isEmpty()) {
+            if (query.isEmpty() || AppResolver.isGenericStore(query)) {
+                notifySelf("DOOM", "Kaunsa app kholna hai, Master? App ka naam bolo.");
+                return;
+            }
+            pkg = AppResolver.packageFor(query);
+            if (pkg == null || pkg.isEmpty()) pkg = AppResolver.packageByLabel(this, query);
+        }
         if (pkg != null && !pkg.isEmpty()) {
             Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
             if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED); launchIntent(li); return; }
             Intent lp = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
             if (lp != null) { lp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(lp); return; }
         }
-        // fallback: open Play Store search OR try AppResolver's play intent
-        Intent market = AppResolver.marketIntent(query);
-        if (market != null) { market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(market); return; }
-        Intent i = new Intent(android.content.Intent.ACTION_WEB_SEARCH); i.putExtra(android.app.SearchManager.QUERY, query); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(i);
+        // Not found and not installed: do NOT fall back to a store / web search (it kept opening
+        // the OEM app store). Just tell the user the app was not found.
+        notifySelf("DOOM", "App nahi mila: " + query + ". Kya naam sahi hai, Master?");
     }
 
     private void doTap(JSONObject args) {

@@ -88,14 +88,33 @@ public class AppResolver {
             String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
             if (l.startsWith(q)) return ri.activityInfo.packageName;
         }
-        // Pass 3: contains — only for reasonably long queries (>= 4 chars) so "store" or
-        // "app" does not match random built-in packages like Play Store / App Store.
-        if (q.length() >= 4) {
+        // Pass 3: contains — only for reasonably long queries (>= 4 chars) AND never when the
+        // query is a generic "store" word (that matched the OEM store like "vivo App Store"
+        // / "Play Store" instead of the intended app).
+        if (q.length() >= 4 && !GENERIC.contains(q)) {
             for (ResolveInfo ri : apps) {
                 String l = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
                 if (l.contains(q)) return ri.activityInfo.packageName;
             }
         }
         return null;
+    }
+
+    /** Words that must never be used to fuzzy-match an app (they hit OEM/Play store labels). */
+    private static final java.util.Set<String> GENERIC = new java.util.HashSet<>(java.util.Arrays.asList(
+            "store", "app", "apps", "app store", "play store", "market", "google", "vivo", "oppo", "samsung"
+    ));
+
+    /** True if the query is a generic store word — the caller should ask the user, not open a store. */
+    public static boolean isGenericStore(String query) {
+        return query != null && GENERIC.contains(query.trim().toLowerCase(Locale.ROOT));
+    }
+
+    /** True if this package is an app store (Play Store / OEM store) — never a fallback target. */
+    public static boolean isStorePackage(String pkg) {
+        if (pkg == null) return false;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        return p.equals("com.android.vending") || p.contains("appstore") || p.contains("vivo.clone") || p.contains("vivo.app")
+                || p.contains("oppo.market") || p.contains("samsung.galaxystore") || p.contains("miui.store") || p.contains("xiaomi.market");
     }
 }
