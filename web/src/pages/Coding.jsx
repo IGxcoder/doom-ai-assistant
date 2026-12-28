@@ -24,6 +24,11 @@ export default function Coding({ toast }) {
     try { const r = await post('/api/coding/contribute', { repoFullName: repoName || repo || undefined, idea: idea || undefined, topic }); setJob(r); await load(); toast('Contribution committed: ' + (r.commit || '').slice(0, 8)); }
     catch (e) { toast(e.message, true); if (e.job) setJob(e.job); } finally { setBusy(false); }
   };
+  const autoBuild = async () => {
+    setBusy(true); setJob(null);
+    try { const r = await post('/api/coding/autobuild', { repoFullName: repo || undefined, topic, language }); setJob(r); await load(); toast('Naya repo ban gaya: ' + (r.htmlUrl || r.repo?.fullName || '')); }
+    catch (e) { toast(e.message, true); if (e.job) setJob(e.job); } finally { setBusy(false); }
+  };
 
   return (
     <div className="fade-in">
@@ -64,6 +69,12 @@ export default function Coding({ toast }) {
               <button className="btn primary" onClick={() => go()} disabled={busy || (!repo && !projects.length)}>{busy ? <LoaderCircle size={14} className="spin" /> : <Code2 size={14} />} {busy ? 'Cloning → Analysing → Writing → Committing…' : 'Let DOOM Contribute'}</button>
               {projects[0] && <button className="btn ghost" onClick={() => go(projects[0].fullName)} disabled={busy}>Auto: {projects[0].fullName}</button>}
             </div>
+            <div className="divider" />
+            <div className="card-title">AutoBuild — naya AI/ML repo</div>
+            <p className="muted" style={{ margin: '0 0 10px', fontSize: 13 }}>GitHub pe trending AI/ML project dhundo → uska <b>advanced version</b> banao → apne GitHub pe <b>naya repository</b> bana ke push karo. (GITHUB_TOKEN server env me hona chahiye.)</p>
+            <div className="row">
+              <button className="btn primary" onClick={autoBuild} disabled={busy}>{busy ? <LoaderCircle size={14} className="spin" /> : <Rocket size={14} />} {busy ? 'Searching → Building → Pushing…' : 'AutoBuild trending AI/ML project'}</button>
+            </div>
             <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>DOOM GitHub se repo clone karta hai, codebase padhta hai, AI se naya advanced feature + tests + README likhwata hai, branch banake commit karta hai, aur GitHub credentials available ho to branch push kar deta hai. Repo ke local clone ka path Contributions me hai — wahan se tum PR bhi bana sakte ho.</p>
           </div>
         </div>
@@ -80,7 +91,7 @@ export default function Coding({ toast }) {
               {job.title && <div style={{ fontSize: 15, color: '#eafff2', fontWeight: 600, marginBottom: 4 }}>{job.title}</div>}
               {job.summary && <div className="muted" style={{ fontSize: 13.5, marginBottom: 8 }}>{job.summary}</div>}
               {job.files && <div className="row" style={{ marginBottom: 8 }}>{job.files.map(f => <span key={f} className="badge muted">{f}</span>)}</div>}
-              {job.commit && <div className="code">commit {job.commit}{job.branch ? '\nbranch ' + job.branch : ''}{job.pushed ? '\n✔ pushed to origin' : '\n(push skipped: ' + (job.pushError || 'no GitHub write access') + ')'}\n{job.localDir ? '\nlocal clone: ' + job.localDir : ''}{job.diffStat ? '\n\n' + job.diffStat : ''}</div>}
+              {job.commit && <div className="code">commit {job.commit}{job.branch ? '\nbranch ' + job.branch : ''}{job.pushed ? '\n✔ pushed to origin' : ''}{job.htmlUrl ? '\nrepo: ' + job.htmlUrl : ''}{job.repo && job.repo.fullName ? '\nrepo: ' + job.repo.fullName : ''}{job.pushError ? '\n(push skipped: ' + job.pushError + ')' : ''}\n{job.localDir ? '\nlocal clone: ' + job.localDir : ''}{job.diffStat ? '\n\n' + job.diffStat : ''}</div>}
               {job.error && <div className="code" style={{ color: '#ffb3b3', marginTop: 8 }}>{job.error}</div>}
               <ul className="steps">{job.steps && job.steps.map((s, i) => <li key={i}>{s.s}</li>)}</ul>
             </div>

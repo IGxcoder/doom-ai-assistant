@@ -52,10 +52,14 @@ public class DoomAccessibilityService extends AccessibilityService {
 
     private long lastVolKeyDown = 0; // debounce for volume-key wake
 
-    @Override protected void onServiceConnected() { super.onServiceConnected(); instance = this; }
+    @Override protected void onServiceConnected() {
+        super.onServiceConnected(); instance = this;
+        // Floating DOOM button — works over every app AND the lock screen.
+        try { DoomOverlay.show(this); } catch (Exception ignored) {}
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
-    @Override public void onDestroy() { instance = null; super.onDestroy(); }
+    @Override public void onDestroy() { instance = null; try { DoomOverlay.hide(this); } catch (Exception ignored) {} super.onDestroy(); }
 
     /**
      * Volume-key wake: pressing & holding BOTH volume keys (or double-pressing one) starts the

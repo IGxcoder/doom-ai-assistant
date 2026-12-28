@@ -132,4 +132,138 @@ Keep total code under ~250 lines. Include docstrings, type hints, and a working 
   }
 }
 
-module.exports = { findProjects, contribute };
+// ------------------------------------------------------------------
+// AutoBuild: find a trending AI/ML repo -> build an ADVANCED version of it ->
+// create a BRAND NEW repository on the user's GitHub and push the project there.
+// Needs a GitHub token with repo scope: env GITHUB_TOKEN (fine-grained or classic).
+// ------------------------------------------------------------------
+
+const GH_API = 'https://api.github.com';
+function ghHeaders(extra = {}) {
+  const h = { 'User-Agent': 'DOOM-Assistant', Accept: 'application/vnd.github+json' };
+  if (process.env.GITHUB_TOKEN) h.Authorization = 'Bearer ' + process.env.GITHUB_TOKEN;
+  return { ...h, ...extra };
+}
+
+/** Find trending AI/ML projects (created recently, high star velocity). */
+async function findTrending({ topic = 'machine-learning', language = 'Python', days = 60, limit = 8 } = {}) {
+  const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const q = `topic:${topic} language:${language} stars:>=50 created:>=${since} archived:false`;
+  const url = `${GH_API}/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=${Math.min(limit, 20)}`;
+  const r = await fetch(url, { headers: ghHeaders() });
+  if (!r.ok) throw new Error('GitHub trending search failed: ' + r.status + ' ' + (await r.text()).slice(0, 200));
+  const data = await r.json();
+  return (data.items || []).map(x => ({ fullName: x.full_name, name: x.name, owner: x.owner.login, description: x.description, stars: x.stargazers_count, language: x.language, url: x.html_url, defaultBranch: x.default_branch, topics: x.topics || [], size: x.size }));
+}
+
+/** Create a new repository in the authenticated user's GitHub account. */
+async function createGitHubRepo(name, description, isPrivate = true) {
+  const r = await fetch(`${GH_API}/user/repos`, {
+    method: 'POST', headers: ghHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ name, description: description || '', private: !!isPrivate, auto_init: false })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 422 && /already exists/i.test(j.message || '')) {
+    // repo already exists -> try to fetch it (owner may still push)
+    const me = await (await fetch(`${GH_API}/user`, { headers: ghHeaders() })).json();
+    return { fullName: `${me.login}/${name}`, cloneUrl: `https://github.com/${me.login}/${name}.git`, htmlUrl: `https://github.com/${me.login}/${name}`, existed: true };
+  }
+  if (!r.ok) throw new Error('GitHub repo create failed: ' + r.status + ' ' + JSON.stringify(j).slice(0, 200));
+  return { fullName: j.full_name, cloneUrl: j.clone_url, htmlUrl: j.html_url, existed: false };
+}
+
+/**
+ * Full auto-build flow:
+ * 1) find a trending AI/ML repo (or use the one passed in `repoFullName`)
+ * 2) ask the AI to design an ADVANCED version (better architecture, new features, docs, tests)
+ * 3) create a new GitHub repo in the user's account
+ * 4) write the project files, git init/commit and push
+ */
+async function autoBuild({ repoFullName, topic = 'machine-learning', language = 'Python', days = 60, repoName, privateRepo = true } = {}) {
+  if (!process.env.GITHUB_TOKEN) throw new Error('GITHUB_TOKEN env is not set on the server (needed to create a repo on your GitHub)');
+
+  const job = { id: 'ab_' + Date.now(), status: 'searching', startedAt: Date.now(), steps: [] };
+  const step = (s) => { job.steps.push({ t: Date.now(), s }); save(); };
+  db.contributions.unshift(job); save();
+
+  try {
+    // 1) pick the base project
+    let base = null;
+    if (repoFullName) {
+      const r = await fetch(`${GH_API}/repos/${repoFullName}`, { headers: ghHeaders() });
+      if (!r.ok) throw new Error('Repo not found: ' + repoFullName);
+      const x = await r.json();
+      base = { fullName: x.full_name, name: x.name, owner: x.owner.login, description: x.description, stars: x.stargazers_count, language: x.language, url: x.html_url, defaultBranch: x.default_branch, topics: x.topics || [] };
+    } else {
+      const found = await findTrending({ topic, language, days, limit: 5 });
+      if (!found.length) throw new Error('No trending projects found for topic ' + topic);
+      base = found[0]; step('Found trending project: ' + base.fullName + ' (' + base.stars + '★)');
+    }
+    job.base = base;
+    job.status = 'cloning'; step('Cloning ' + base.fullName);
+
+    const dir = path.join(WORK, slugify('ab-' + base.fullName));
+    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+    await run('git', ['clone', '--depth', '1', `https://github.com/${base.fullName}.git`, dir]);
+
+    const files = listFiles(dir);
+    const readmeFile = files.find(f => /^readme(\.[a-z]+)?$/i.test(f)) || files.find(f => /readme/i.test(f));
+    const readme = readmeFile ? readSnippet(dir, readmeFile, 6000) : '';
+    const pyFiles = files.filter(f => f.endsWith('.py')).slice(0, 40);
+    const sampleCode = pyFiles.slice(0, 8).map(f => `--- ${f} ---\n${readSnippet(dir, f, 1500)}`).join('\n');
+
+    // 2) AI: design an ADVANCED version of the project (not a PR into the original)
+    job.status = 'designing'; step('AI designing an advanced version...');
+    const name = slugify(repoName || (base.name + '-advanced'));
+    const plan = await ai.chatJSON([
+      { role: 'system', content: `You are DOOM, an elite AI/ML engineer. Build an ADVANCED, production-quality version of an open-source AI/ML project as a NEW standalone repository.
+Return ONLY JSON:
+{"name":"repo-name","title":"...","summary":"...","readme":"full README.md markdown","files":[{"path":"relative/path.py","content":"..."}],"tests":[{"path":"tests/test_x.py","content":"..."}],"requirements":"requirements.txt content"}
+Guidelines: keep it runnable with numpy/torch/scikit-learn/pandas; include a small CLI or FastAPI server, config, tests (pytest), type hints + docstrings; explain improvements over the base project in the README; keep total code under ~600 lines. file paths must be relative and safe.` },
+      { role: 'user', content: `Base project: ${base.fullName} (${base.stars}★)\nDescription: ${base.description || ''}\nTopics: ${(base.topics || []).join(', ')}\nNew repo name suggestion: ${name}\n\nFile tree sample:\n${files.slice(0, 100).join('\n')}\n\nREADME:\n${readme}\n\nSample code:\n${sampleCode}` }
+    ], { temperature: 0.5, model: ai.smartModel(), maxTokens: 6000 });
+    if (!plan || !Array.isArray(plan.files) || !plan.files.length) throw new Error('AI did not return a valid project plan');
+    step('AI designed: ' + (plan.title || 'Advanced version'));
+
+    // 3) create the NEW GitHub repo
+    job.status = 'creating-repo';
+    const repo = await createGitHubRepo(plan.name || name, `Advanced AI/ML project built from ${base.fullName} — by DOOM`, privateRepo);
+    job.repo = repo; job.status = 'building'; step('GitHub repo created: ' + repo.htmlUrl);
+
+    // 4) write files into a fresh dir (start from the base project's code only if plan doesn't
+    //    include enough; otherwise a clean new project)
+    const outDir = path.join(WORK, slugify('ab-' + repo.fullName));
+    if (fs.existsSync(outDir)) fs.rmSync(outDir, { recursive: true, force: true });
+    fs.mkdirSync(outDir, { recursive: true });
+    const safeWrite = (p, content) => {
+      if (!p || p.includes('..') || path.isAbsolute(p)) throw new Error('Unsafe path ' + p);
+      const fp = path.join(outDir, p); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, content || '');
+    };
+    for (const f of plan.files) safeWrite(f.path, f.content);
+    for (const t of (plan.tests || [])) safeWrite(t.path, t.content);
+    if (plan.requirements) safeWrite('requirements.txt', plan.requirements);
+    safeWrite('README.md', plan.readme || `# ${plan.title || repo.fullName}\n\n${plan.summary || ''}\n\nBuilt by DOOM from [${base.fullName}](${base.url}).\n`);
+    safeWrite('.gitignore', '__pycache__/\n*.pyc\n.venv/\nvenv/\n.env\n');
+    job.files = [...plan.files.map(f => f.path), ...(plan.tests || []).map(t => t.path), 'README.md', 'requirements.txt'].filter(Boolean);
+
+    // 5) git init + commit + push to the new repo (token in the remote URL only in memory)
+    await run('git', ['init', '-b', 'main'], { cwd: outDir });
+    await run('git', ['add', '-A'], { cwd: outDir });
+    await run('git', ['-c', 'user.name=DOOM Agent', '-c', 'user.email=doom-agent@users.noreply.github.com', 'commit', '-m', `feat: ${plan.title || 'Advanced AI/ML project'}\n\n${plan.summary || ''}`], { cwd: outDir });
+    const sha = (await run('git', ['rev-parse', 'HEAD'], { cwd: outDir })).stdout.trim();
+    job.commit = sha;
+    job.status = 'pushing'; step('Pushing to ' + repo.fullName);
+    const remote = `https://x-access-token:${process.env.GITHUB_TOKEN}@github.com/${repo.fullName}.git`;
+    await run('git', ['push', remote, 'main'], { cwd: outDir });
+    job.status = 'done'; job.htmlUrl = repo.htmlUrl; step('Pushed to ' + repo.htmlUrl);
+    audit('coding.autobuild', { base: base.fullName, repo: repo.fullName, commit: sha });
+    job.localDir = outDir;
+    save();
+    return job;
+  } catch (e) {
+    job.status = 'failed'; job.error = e.message; step('Failed: ' + e.message); save();
+    throw Object.assign(e, { job });
+  }
+}
+
+module.exports = { findProjects, findTrending, contribute, autoBuild, createGitHubRepo };

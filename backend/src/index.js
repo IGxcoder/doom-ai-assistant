@@ -11,6 +11,7 @@ const email = require('./email');
 const gmail = require('./gmail');
 const coding = require('./coding');
 const assistant = require('./assistant');
+const resume = require('./resume');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -59,6 +60,28 @@ app.get('/api/settings/resume', authRequired, (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="${s.resumeName || 'resume.pdf'}"`);
   res.setHeader('Content-Type', 'application/pdf');
   res.send(Buffer.from(s.resumeBase64, 'base64'));
+});
+
+// ---------- resume parser ----------
+// Parses an uploaded resume (base64) OR the resume already saved in settings into a profile.
+app.post('/api/resume/parse', authRequired, async (req, res) => {
+  try {
+    const b = req.body || {};
+    let base64 = b.resumeBase64;
+    let filename = b.resumeName || 'resume.pdf';
+    if (!base64) {
+      const s = db.settings || {};
+      base64 = s.resumeBase64; filename = s.resumeName || 'resume.pdf';
+    }
+    if (!base64) return res.status(400).json({ error: 'No resume provided (upload one or set resumeBase64)' });
+    const buf = Buffer.from(String(base64).split(',').pop(), 'base64');
+    const parsed = await resume.parse(buf, filename);
+    // keep the raw resume saved too, so the letter writer can attach it
+    db.settings = db.settings || {};
+    if (b.saveResume !== false) { db.settings.resumeBase64 = String(base64).split(',').pop(); db.settings.resumeName = filename; }
+    save();
+    res.json(parsed);
+  } catch (e) { console.error('[resume]', e.message); res.status(500).json({ error: e.message }); }
 });
 
 // ---------- DOOM chat ----------
@@ -142,6 +165,11 @@ setInterval(() => { email.deliverDue().catch(() => { }); }, 60 * 1000).unref();
 app.get('/api/coding/projects', authRequired, async (req, res) => {
   try { res.json(await coding.findProjects({ topic: req.query.topic || 'machine-learning', language: req.query.language || 'Python', minStars: +(req.query.minStars || 800), limit: +(req.query.limit || 8) })); }
   catch (e) { res.status(500).json({ error: e.message }); }
+});
+// one-shot: find a trending AI/ML project -> build an advanced version -> create a NEW repo on the user's GitHub
+app.post('/api/coding/autobuild', authRequired, async (req, res) => {
+  try { const job = await coding.autoBuild(req.body || {}); const { localDir, ...j } = job; res.json(j); }
+  catch (e) { res.status(500).json({ error: e.message, job: e.job }); }
 });
 app.get('/api/coding/contributions', authRequired, (req, res) => res.json(db.contributions.map(({ localDir, ...c }) => c)));
 app.post('/api/coding/contribute', authRequired, async (req, res) => {

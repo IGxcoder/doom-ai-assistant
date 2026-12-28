@@ -33,6 +33,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -162,6 +163,26 @@ public class MainActivity extends AppCompatActivity {
             });
         }
         @JavascriptInterface public boolean isListening() { return DoomListener.isRunning(); }
+        @JavascriptInterface public void setOverlay(boolean on) { runOnUiThread(() -> { if (on) DoomOverlay.show(MainActivity.this); else DoomOverlay.hide(MainActivity.this); }); }
+        @JavascriptInterface public boolean isOverlayVisible() { return DoomOverlay.isVisible(); }
+        /** Payment mode: turn off DOOM's accessibility (payment apps block screens while an
+         *  accessibility service is enabled) and stop the listener. */
+        @JavascriptInterface public void setPaymentMode(boolean on) {
+            DoomApi.prefs(MainActivity.this).edit().putBoolean("payment_mode", on).apply();
+            runOnUiThread(() -> {
+                if (on) {
+                    DoomListener.stop();
+                    DoomOverlay.hide(MainActivity.this);
+                    try { Settings.Secure.putString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, ""); Settings.Secure.putInt(getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0); } catch (Exception ignored) {}
+                    Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS); try { startActivity(i); } catch (Exception ignored) {}
+                    Toast.makeText(MainActivity.this, "Payment mode ON — DOOM accessibility OFF. Payment ke baad wapas ON karo.", Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(MainActivity.this, "Accessibility settings me DOOM Agent wapas ON karo", Toast.LENGTH_LONG).show();
+                    try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception ignored) {}
+                }
+            });
+        }
+        @JavascriptInterface public boolean isPaymentMode() { return DoomApi.prefs(MainActivity.this).getBoolean("payment_mode", false); }
         @JavascriptInterface public void startService() { runOnUiThread(() -> DoomService.start(MainActivity.this)); }
         @JavascriptInterface public void stopService() { runOnUiThread(() -> DoomService.stop(MainActivity.this)); }
         @JavascriptInterface public void requestPermissions() { runOnUiThread(MainActivity.this::requestRuntimePermissions); }

@@ -74,9 +74,11 @@ public class DoomService extends Service {
                 if (!DoomApi.loggedIn(this)) { sleep(4000); continue; }
                 String server = DoomApi.base(this), token = DoomApi.token(this);
                 // Always-listening: start/stop the background speech recognizer based on the pref.
-                boolean wantListen = DoomApi.prefs(this).getBoolean("always_listen", false);
+                boolean payment = DoomApi.prefs(this).getBoolean("payment_mode", false);
+                boolean wantListen = !payment && DoomApi.prefs(this).getBoolean("always_listen", false);
                 if (wantListen && !listenerOn) { listenerOn = true; DoomListener.start(this); }
-                else if (!wantListen && listenerOn) { listenerOn = false; DoomListener.stop(); }
+                else if ((!wantListen || payment) && listenerOn) { listenerOn = false; DoomListener.stop(); }
+                if (!payment) { if (!DoomOverlay.isVisible()) DoomOverlay.show(this); } else DoomOverlay.hide(this);
                 // heartbeat
                 JSONObject ping = new JSONObject(); ping.put("battery", DeviceState.battery(this)); ping.put("charging", DeviceState.charging(this));
                 DoomApi.sync(server, token, "POST", "/api/device/ping", ping, 10000);

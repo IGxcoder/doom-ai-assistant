@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Save, ShieldCheck, Cpu, Smartphone, Server, Mail } from 'lucide-react';
+import React, { useEffect, useState, useRef } from 'react';
+import { Save, ShieldCheck, Cpu, Smartphone, Server, Mail, FileText, Upload } from 'lucide-react';
 import { get, put, post } from '../api';
 import { app, isApp } from '../appBridge';
 
 export default function Settings({ toast, logout }) {
-  const [autoAnswer, setAutoAnswer] = useState(false); const [alwaysListen, setAlwaysListen] = useState(false); const [native, setNative] = useState(null);
-  useEffect(() => { const ns = app.nativeStatus(); if (ns) { setNative(ns); setAutoAnswer(!!ns.autoAnswer); } setAlwaysListen(localStorage.getItem('doom_always_listen') === '1'); }, []);
+  const [autoAnswer, setAutoAnswer] = useState(false); const [alwaysListen, setAlwaysListen] = useState(false); const [paymentMode, setPaymentMode] = useState(false); const [native, setNative] = useState(null);
+  const fileRef = useRef();
+  useEffect(() => { const ns = app.nativeStatus(); if (ns) { setNative(ns); setAutoAnswer(!!ns.autoAnswer); } setAlwaysListen(localStorage.getItem('doom_always_listen') === '1'); setPaymentMode(app.isPaymentMode ? app.isPaymentMode() : false); }, []);
   const toggleAuto = () => { const v = !autoAnswer; setAutoAnswer(v); app.setAutoAnswer(v); toast(v ? 'Auto-answer ON — DOOM will answer calls with AI' : 'Auto-answer OFF'); };
   const toggleListen = () => { const v = !alwaysListen; setAlwaysListen(v); localStorage.setItem('doom_always_listen', v ? '1' : '0'); app.setAlwaysListen(v); toast(v ? 'Always listening mode ON' : 'Always listening mode OFF'); };
+  const togglePayment = () => { const v = !paymentMode; setPaymentMode(v); app.setPaymentMode && app.setPaymentMode(v); toast(v ? 'Payment mode ON — DOOM accessibility OFF' : 'Payment mode OFF'); };
+  const toggleOverlay = () => { const v = !(native?.overlayVisible); app.setOverlay && app.setOverlay(!!v); toast(v ? 'DOOM floating button ON' : 'DOOM floating button OFF'); };
   const [s, setS] = useState({ profile: {}, resumeName: null, resumeSize: 0, hasOpenAI: false, gmail: false });
   const [health, setHealth] = useState({});
   const [profile, setProfile] = useState({ name: '', email: '', phone: '', education: '', skills: '', experience: '' });
@@ -16,6 +19,21 @@ export default function Settings({ toast, logout }) {
   const set = (k) => (e) => setProfile(p => ({ ...p, [k]: e.target.value }));
   const save = async () => { try { await put('/api/settings', { profile }); toast('Profile saved — letters me use hoga'); } catch (e) { toast(e.message, true); } };
   const pingPhone = async () => { try { await post('/api/device/ping', { battery: null, note: 'web ping' }); toast('Ping sent'); } catch (e) { toast(e.message, true); } };
+  const parseResume = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const fr = new FileReader();
+    fr.onload = async () => {
+      try {
+        const b64 = String(fr.result).split(',')[1];
+        toast('Resume parse ho raha hai…');
+        const r = await post('/api/resume/parse', { resumeBase64: b64, resumeName: f.name });
+        setProfile(p => ({ ...p, name: r.name || p.name, email: r.email || p.email, phone: r.phone || p.phone, education: r.education || p.education, skills: r.skills || p.skills, experience: r.experience || p.experience }));
+        setS(s => ({ ...s, resumeName: f.name, resumeSize: f.size }));
+        toast('Resume parsed — profile fill ho gaya ✔ (Save dabao)');
+      } catch (er) { toast(er.message, true); }
+    };
+    fr.readAsDataURL(f);
+  };
 
   return (
     <div className="fade-in" style={{ maxWidth: 900, margin: '0 auto' }}>
@@ -62,8 +80,25 @@ export default function Settings({ toast, logout }) {
             <div><b style={{ color: '#eafff2' }}>Always Listening {alwaysListen && <span className="badge" style={{ marginLeft: 6 }}>{app.isListening() ? 'LISTENING' : 'starting…'}</span>}</b><div className="muted" style={{ fontSize: 12.5 }}>DOOM background me sunta rahega. Bolo “Doom, YouTube kholo” ya “Doom, call Mummy” — turant kaam karega (app band ho tab bhi).</div></div>
             <button className={'btn sm ' + (alwaysListen ? 'primary' : 'ghost')} onClick={toggleListen}>{alwaysListen ? 'ON' : 'OFF'}</button>
           </div>
+          <div className="row" style={{ justifyContent: 'space-between', marginTop: 12 }}>
+            <div><b style={{ color: '#eafff2' }}>Payment Mode</b><div className="muted" style={{ fontSize: 12.5 }}>Payment apps (GPay/PhonePe) accessibility enabled hone par block karti hain. Payment se pehle ON karo — accessibility OFF ho jaayega. Baad me wapas OFF karke DOOM Agent ON karo.</div></div>
+            <button className={'btn sm ' + (paymentMode ? 'danger' : 'ghost')} onClick={togglePayment}>{paymentMode ? 'ON' : 'OFF'}</button>
+          </div>
+          <div className="row" style={{ justifyContent: 'space-between', marginTop: 12 }}>
+            <div><b style={{ color: '#eafff2' }}>Floating DOOM Button</b><div className="muted" style={{ fontSize: 12.5 }}>Har screen (lock screen bhi) pe ek chhota DOOM button — tap karo → DOOM bole aur mic khule (baaki time mic band rehta hai).</div></div>
+            <button className={'btn sm primary'} onClick={toggleOverlay}>Show / Hide</button>
+          </div>
         </div>
       )}
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="card-title"><FileText size={14} /> Resume Parser</div>
+        <p className="muted" style={{ margin: '0 0 12px', fontSize: 14 }}>Resume (PDF/DOCX/TXT) upload karo — DOOM name, email, phone, education, skills, experience sab automatically bharr dega.</p>
+        <div className="row">
+          <button className="btn primary" onClick={() => fileRef.current.click()}><Upload size={14} /> Upload &amp; Parse Resume</button>
+          <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,.txt" style={{ display: 'none' }} onChange={parseResume} />
+          {s.resumeName && <span className="badge">Current: {s.resumeName}</span>}
+        </div>
+      </div>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-title">Candidate Profile (for application letters)</div>
         <div className="row"><div className="grow"><label>Full name</label><input value={profile.name} onChange={set('name')} /></div><div className="grow"><label>Email</label><input value={profile.email} onChange={set('email')} /></div><div className="grow"><label>Phone</label><input value={profile.phone} onChange={set('phone')} /></div></div>
