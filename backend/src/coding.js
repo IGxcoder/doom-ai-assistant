@@ -231,27 +231,25 @@ async function autoBuild({ repoFullName, topic = 'machine-learning', language = 
     const refList = refs.slice(0, 6).map(x => `- ${x.fullName} (${x.stars}★) — ${x.description || ''}`).join('\n');
     const name = slugify(repoName || `${topic.slice(0, 28)}-advanced`);
     const designPrompt = `You are DOOM, a world-class senior AI/ML engineer. Build the MOST ADVANCED, production-grade open-source project for the topic: ${topic}.
-
 The user may throw ANY complex problem at it — it must run without errors. Priorities: correctness, robustness, defensive coding, clear errors, safe defaults.
-
-Study these reference projects for best practices:\n${refList}
+Study these reference projects:\n${refList}
 
 Design requirements:
-- Modular architecture: package with __init__.py, separate modules (data, model/pipeline, augmentation/preprocess, evaluation, inference/CLI, API), config dataclass/env, logging.
-- Robust: validate inputs, graceful error handling (try/except with useful messages), CPU/GPU auto-detect, deterministic seeds, shape/dtype checks, sane defaults when files are missing.
-- Include type hints + docstrings, a CLI module (argparse) and a small FastAPI or CLI entrypoint, sample data or toy fallback so it runs with NO downloads, pytest tests, requirements.txt.
-- README with architecture diagram (text), quickstart, algorithm explanation, benchmarks/expected results, and how to handle complex inputs.
-- Prefer stdlib-safe dependencies: numpy, scikit-learn, torch/tensorflow (optional, lazy import with fallback), pandas, fastapi, uvicorn, pydantic. Light imports at module top where possible; heavy imports (torch/tf) must be optional/lazy so the project runs even if not installed.
-- Keep total code <= ~600 lines across files (compact but complete).
-- All file paths must be relative and safe (no .., no absolute).
+- Modular package: __init__.py + separate modules (data, model/pipeline, preprocess, evaluation, cli, api), config dataclass, logging.
+- Robust: validate inputs, try/except with useful messages, CPU/GPU auto-detect, deterministic seeds, shape/dtype checks, toy fallback so it runs with NO downloads.
+- Type hints + docstrings, argparse CLI + FastAPI entrypoint, pytest tests, requirements.txt.
+- README: architecture (text), quickstart, algorithm explanation, how to handle complex inputs.
+- Dependencies: numpy, scikit-learn, pandas (top-level OK); torch/tensorflow OPTIONAL via lazy import with fallback so it runs without them.
+- Keep total code <= ~400 lines across files (compact but complete).
+- All file paths relative and safe (no .., no absolute).
 
 Return ONLY JSON:
-{"name":"repo-name","title":"...","summary":"...","readme":"full README.md","requirements":"requirements.txt content","files":[{"path":"pkg/module.py","content":"..."}],"tests":[{"path":"tests/test_core.py","content":"..."}],"entrypoint":"pkg.cli"}`;
+{"name":"repo-name","title":"...","summary":"...","readme":"full README.md","requirements":"requirements.txt","files":[{"path":"pkg/module.py","content":"..."}],"tests":[{"path":"tests/test_core.py","content":"..."}]}`;
 
     let plan = await ai.chatJSON([
       { role: 'system', content: designPrompt },
-      { role: 'user', content: `Topic: ${topic}\nLanguage: ${language}\nExtra brief: ${brief || '(none)'}\nRepo name: ${name}\n\nReference README (${base.fullName}):\n${readme.slice(0, 1400)}\n\nReference code samples:\n${sampleCode.slice(0, 2000)}` }
-    ], { temperature: 0.45, model: ai.smartModel(), maxTokens: 6000 });
+      { role: 'user', content: `Topic: ${topic}\nLanguage: ${language}\nExtra brief: ${brief || '(none)'}\nRepo name: ${name}\nReference (${base.fullName}) README excerpt:\n${readme.slice(0, 600)}\nCode excerpt:\n${sampleCode.slice(0, 800)}` }
+    ], { temperature: 0.45, model: ai.smartModel(), maxTokens: 3000 });
     if (!plan || !Array.isArray(plan.files) || !plan.files.length) throw new Error('AI did not return a valid project plan');
     step('AI designed: ' + (plan.title || 'Advanced project') + ' (' + plan.files.length + ' files)');
 
@@ -347,10 +345,13 @@ print(json.dumps({'modules': len(mods), 'bad': bad}))
         if (!lastErrors.length) { step('Smoke check: all modules import ✔ (' + attempt + ')'); break; }
         step('Import bugs in ' + lastErrors.length + ' module(s) — asking AI to fix (attempt ' + attempt + ')' + '\n' + lastErrors.slice(0, 3).map(e => e.file + ': ' + e.error).join(' | '));
       }
+      // Only send the files that actually have errors (keeps the request small for free tiers).
+      const errFiles = new Set(lastErrors.map(e => e.file));
+      const relevant = plan.files.filter(f => errFiles.has(f.path) || errFiles.size === 0).slice(0, 3);
       const fixed = await ai.chatJSON([
-        { role: 'system', content: `You are a Python expert. Fix the syntax/import errors in these project files. Return ONLY JSON: {"files":[{"path":"same/path.py","content":"complete fixed file"}]}. If only files with errors need fixing, return just those files. Keep everything else working. Do not add new third-party dependencies; heavy libs (torch/tensorflow) must stay optional/lazy.` },
-        { role: 'user', content: `Files with errors:\n${JSON.stringify(lastErrors, null, 1).slice(0, 1500)}\n\nPlan title: ${plan.title}\n\nCurrent files:\n${plan.files.map(f => '--- ' + f.path + ' ---\n' + (f.content || '').slice(0, 1800)).join('\n').slice(0, 5000)}` }
-      ], { temperature: 0.1, model: ai.smartModel(), maxTokens: 4000 });
+        { role: 'system', content: `You are a Python expert. Fix the syntax/import errors. Return ONLY JSON: {"files":[{"path":"same/path.py","content":"complete fixed file"}]}. Return only the files with errors. Do not add third-party deps; torch/tensorflow must stay optional/lazy.` },
+        { role: 'user', content: `Errors:\n${JSON.stringify(lastErrors, null, 1).slice(0, 800)}\n\nFiles:\n${relevant.map(f => '--- ' + f.path + ' ---\n' + (f.content || '').slice(0, 1600)).join('\n').slice(0, 4200)}` }
+      ], { temperature: 0.1, model: ai.smartModel(), maxTokens: 2500 });
       if (fixed && Array.isArray(fixed.files) && fixed.files.length) {
         const byPath = new Map(fixed.files.map(f => [f.path, f.content]));
         plan.files = plan.files.map(f => byPath.has(f.path) ? { ...f, content: byPath.get(f.path) } : f);

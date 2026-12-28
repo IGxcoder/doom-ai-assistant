@@ -62,16 +62,37 @@ async function chat(messages, { model = chatModel(), json = false, temperature =
       r = await api('/chat/completions', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeout: 90000 });
       text = await r.text();
     }
-    // 413 / "request too large" / TPM limit — trim the messages and retry (up to 3 times)
+    // 413 / "request too large" / TPM limit — TPM counts BOTH input and max_tokens (output).
+    // Groq free tier = 8000 TPM. If the error message has "Limit 8000, Requested N", compute a
+    // token budget and shrink input+output to fit (up to 4 attempts).
     if (!r.ok && /413|request too large|tokens per minute|TPM|message size/i.test(text)) {
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        const shrink = 1 - attempt * 0.35; // 0.65, 0.30, -0.05 → clamp
-        body.messages = messages.map(m => ({ ...m, content: truncateContent(m.content, Math.max(400, Math.floor(String(m.content).length * Math.max(0.15, shrink)))) }));
-        if (body.max_tokens) body.max_tokens = Math.min(body.max_tokens, Math.max(500, Math.floor(body.max_tokens * Math.max(0.15, shrink))));
+      const lim = (/Limit\s+(\d+)/i.exec(text) || [])[1];
+      const reqTok = (/Requested\s+(\d+)/i.exec(text) || [])[1];
+      const limit = Number(lim) || 8000;
+      const requested = Number(reqTok) || Math.ceil((JSON.stringify(body).length) / 3.2); // rough tokens
+      // Safety factor: aim for 70% of the limit so we never hit it again.
+      const budget = Math.max(1500, Math.floor(limit * 0.7));
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        const ratio = requested > 0 ? (budget / requested) : (1 - attempt * 0.3);
+        // Split budget: ~65% for input, ~35% for output (max_tokens).
+        const inBudget = Math.floor(budget * 0.65);
+        const outBudget = Math.max(600, Math.floor(budget * 0.35));
+        // char→token approximation (1 token ≈ 3.2 chars)
+        const inChars = Math.floor(inBudget * 3.2);
+        const totalLen = messages.reduce((s, m) => s + String(m.content).length, 0) || 1;
+        const perMsgChars = Math.max(300, Math.floor(inChars * (String(messages[0]?.content).length / totalLen)));
+        body.messages = messages.map((m, i) => ({
+          ...m,
+          content: truncateContent(m.content, i === 0 ? Math.max(800, Math.floor(inChars * 0.35)) : Math.max(300, Math.floor(inChars * 0.65)))
+        }));
+        body.max_tokens = Math.min(body.max_tokens || outBudget, outBudget);
         r = await api('/chat/completions', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeout: 90000 });
         text = await r.text();
         if (r.ok) break;
         if (!/413|request too large|tokens per minute|TPM|message size/i.test(text)) break;
+        // next attempt: shrink more using the new "Requested N" if present
+        const req2 = (/Requested\s+(\d+)/i.exec(text) || [])[1];
+        if (req2) { const cur = Math.max(200, Math.floor(budget * (attempt === 1 ? 0.75 : attempt === 2 ? 0.55 : 0.4))); body.messages = body.messages.map(m => ({ ...m, content: truncateContent(m.content, Math.max(200, Math.floor(Number(req2) * 3.2 * (cur / (Number(req2) || 1)) * 0.5))) })); body.max_tokens = Math.min(body.max_tokens || 600, Math.max(400, Math.floor(cur * 0.3))); }
       }
     }
     if (!r.ok) throw new Error('OpenAI error ' + r.status + ': ' + text.slice(0, 300));
