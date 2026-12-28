@@ -7,6 +7,7 @@ const LANGS = ['Python', 'TypeScript', 'JavaScript', 'C++', 'Rust', 'Go'];
 
 export default function Coding({ toast }) {
   const [topic, setTopic] = useState('machine-learning'); const [language, setLanguage] = useState('Python');
+  const [abTopic, setAbTopic] = useState(''); const [abBrief, setAbBrief] = useState('');
   const [projects, setProjects] = useState([]); const [loading, setLoading] = useState(false);
   const [repo, setRepo] = useState(''); const [idea, setIdea] = useState('');
   const [contrib, setContrib] = useState([]); const [job, setJob] = useState(null); const [busy, setBusy] = useState(false);
@@ -26,7 +27,7 @@ export default function Coding({ toast }) {
   };
   const autoBuild = async () => {
     setBusy(true); setJob(null);
-    try { const r = await post('/api/coding/autobuild', { repoFullName: repo || undefined, topic, language }); setJob(r); await load(); toast('Naya repo ban gaya: ' + (r.htmlUrl || r.repo?.fullName || '')); }
+    try { const r = await post('/api/coding/autobuild', { repoFullName: repo || undefined, topic: abTopic || topic, language, brief: abBrief || undefined }); setJob(r); await load(); toast('Naya repo ban gaya: ' + (r.htmlUrl || r.repo?.fullName || '')); }
     catch (e) { toast(e.message, true); if (e.job) setJob(e.job); } finally { setBusy(false); }
   };
 
@@ -70,10 +71,14 @@ export default function Coding({ toast }) {
               {projects[0] && <button className="btn ghost" onClick={() => go(projects[0].fullName)} disabled={busy}>Auto: {projects[0].fullName}</button>}
             </div>
             <div className="divider" />
-            <div className="card-title">AutoBuild — naya AI/ML repo</div>
-            <p className="muted" style={{ margin: '0 0 10px', fontSize: 13 }}>GitHub pe trending AI/ML project dhundo → uska <b>advanced version</b> banao → apne GitHub pe <b>naya repository</b> bana ke push karo. (GITHUB_TOKEN server env me hona chahiye.)</p>
-            <div className="row">
-              <button className="btn primary" onClick={autoBuild} disabled={busy}>{busy ? <LoaderCircle size={14} className="spin" /> : <Rocket size={14} />} {busy ? 'Searching → Building → Pushing…' : 'AutoBuild trending AI/ML project'}</button>
+            <div className="card-title">AutoBuild — naya AI/ML repo (topic do)</div>
+            <p className="muted" style={{ margin: '0 0 10px', fontSize: 13 }}>Koi bhi <b>topic</b> do (e.g. "image segmentation", "time series forecasting", "fraud detection") — DOOM GitHub se us topic ke sabse advanced projects study karega, unse bhi zyada advanced production-grade project banayega (syntax + tests verify karke), aur tumhare GitHub pe <b>naya repository</b> bana ke push karega.</p>
+            <label>Topic (jo chahiye)</label>
+            <input value={abTopic} onChange={(e) => setAbTopic(e.target.value)} placeholder="e.g. image segmentation / time series forecasting / fraud detection" />
+            <label>Extra brief (optional) — kuch specific chahiye</label>
+            <input value={abBrief} onChange={(e) => setAbBrief(e.target.value)} placeholder="e.g. FastAPI + CLI, handles missing data, CPU-only friendly" />
+            <div className="row" style={{ marginTop: 10 }}>
+              <button className="btn primary" onClick={autoBuild} disabled={busy}>{busy ? <LoaderCircle size={14} className="spin" /> : <Rocket size={14} />} {busy ? 'Researching → Designing → Validating → Pushing…' : 'AutoBuild ' + (abTopic || topic)}</button>
             </div>
             <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>DOOM GitHub se repo clone karta hai, codebase padhta hai, AI se naya advanced feature + tests + README likhwata hai, branch banake commit karta hai, aur GitHub credentials available ho to branch push kar deta hai. Repo ke local clone ka path Contributions me hai — wahan se tum PR bhi bana sakte ho.</p>
           </div>

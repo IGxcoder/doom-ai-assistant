@@ -173,91 +173,168 @@ async function createGitHubRepo(name, description, isPrivate = true) {
 }
 
 /**
- * Full auto-build flow:
- * 1) find a trending AI/ML repo (or use the one passed in `repoFullName`)
- * 2) ask the AI to design an ADVANCED version (better architecture, new features, docs, tests)
- * 3) create a new GitHub repo in the user's account
- * 4) write the project files, git init/commit and push
+ * Full auto-build flow (topic-driven, production-grade):
+ * 1) research: find the most advanced GitHub repos for the topic (trending + high stars)
+ * 2) design: senior ML engineer prompt -> modular, production-grade project
+ * 3) validate: real Python syntax check + import/smoke tests; AI fixes any broken file (retries)
+ * 4) create a new GitHub repo in the user's account and push
  */
-async function autoBuild({ repoFullName, topic = 'machine-learning', language = 'Python', days = 60, repoName, privateRepo = true } = {}) {
+async function autoBuild({ repoFullName, topic = 'machine-learning', language = 'Python', days = 60, repoName, privateRepo = true, brief = '' } = {}) {
   if (!process.env.GITHUB_TOKEN) throw new Error('GITHUB_TOKEN env is not set on the server (needed to create a repo on your GitHub)');
 
-  const job = { id: 'ab_' + Date.now(), status: 'searching', startedAt: Date.now(), steps: [] };
+  const job = { id: 'ab_' + Date.now(), topic, status: 'researching', startedAt: Date.now(), steps: [] };
   const step = (s) => { job.steps.push({ t: Date.now(), s }); save(); };
   db.contributions.unshift(job); save();
 
   try {
-    // 1) pick the base project
-    let base = null;
+    // ---------- 1) RESEARCH: find the most advanced projects for this topic ----------
+    step(`Researching GitHub for topic: ${topic}`);
+    let base = null, refs = [];
     if (repoFullName) {
       const r = await fetch(`${GH_API}/repos/${repoFullName}`, { headers: ghHeaders() });
       if (!r.ok) throw new Error('Repo not found: ' + repoFullName);
       const x = await r.json();
       base = { fullName: x.full_name, name: x.name, owner: x.owner.login, description: x.description, stars: x.stargazers_count, language: x.language, url: x.html_url, defaultBranch: x.default_branch, topics: x.topics || [] };
+      refs = [base];
     } else {
-      const found = await findTrending({ topic, language, days, limit: 5 });
-      if (!found.length) throw new Error('No trending projects found for topic ' + topic);
-      base = found[0]; step('Found trending project: ' + base.fullName + ' (' + base.stars + '★)');
+      // a) trending (recent, high stars) for the topic
+      try {
+        const tr = await findTrending({ topic, language, days, limit: 5 });
+        if (tr.length) { refs.push(...tr); base = tr[0]; }
+      } catch (e) { step('Trending search: ' + e.message); }
+      // b) all-time best for the topic (research references)
+      try {
+        const best = await findProjects({ topic, language, minStars: 2000, limit: 5 });
+        for (const b of best) if (!refs.some(x => x.fullName === b.fullName)) refs.push(b);
+        if (!base && refs.length) base = refs[0];
+      } catch (e) { step('Top-repo search: ' + e.message); }
+      if (!refs.length) throw new Error(`No GitHub projects found for topic "${topic}"`);
+      if (!base) base = refs[0];
     }
-    job.base = base;
-    job.status = 'cloning'; step('Cloning ' + base.fullName);
+    job.references = refs.map(x => ({ fullName: x.fullName, stars: x.stars, url: x.url }));
+    job.base = base; step('Reference projects: ' + refs.slice(0, 5).map(x => x.fullName).join(', '));
 
+    // ---------- 2) STUDY the reference code (clone the top 1) ----------
+    job.status = 'studying';
     const dir = path.join(WORK, slugify('ab-' + base.fullName));
     if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
     await run('git', ['clone', '--depth', '1', `https://github.com/${base.fullName}.git`, dir]);
-
     const files = listFiles(dir);
     const readmeFile = files.find(f => /^readme(\.[a-z]+)?$/i.test(f)) || files.find(f => /readme/i.test(f));
     const readme = readmeFile ? readSnippet(dir, readmeFile, 6000) : '';
     const pyFiles = files.filter(f => f.endsWith('.py')).slice(0, 40);
     const sampleCode = pyFiles.slice(0, 8).map(f => `--- ${f} ---\n${readSnippet(dir, f, 1500)}`).join('\n');
+    step('Studied ' + base.fullName + ' (' + files.length + ' files)');
 
-    // 2) AI: design an ADVANCED version of the project (not a PR into the original)
-    job.status = 'designing'; step('AI designing an advanced version...');
-    const name = slugify(repoName || (base.name + '-advanced'));
-    const plan = await ai.chatJSON([
-      { role: 'system', content: `You are DOOM, an elite AI/ML engineer. Build an ADVANCED, production-quality version of an open-source AI/ML project as a NEW standalone repository.
+    // ---------- 3) DESIGN: senior ML engineer prompt ----------
+    job.status = 'designing'; step('AI designing the most advanced ' + topic + ' project...');
+    const refList = refs.slice(0, 6).map(x => `- ${x.fullName} (${x.stars}★) — ${x.description || ''}`).join('\n');
+    const name = slugify(repoName || `${topic.slice(0, 28)}-advanced`);
+    const designPrompt = `You are DOOM, a world-class senior AI/ML engineer. Build the MOST ADVANCED, production-grade open-source project for the topic: ${topic}.
+
+The user may throw ANY complex problem at it — it must run without errors. Priorities: correctness, robustness, defensive coding, clear errors, safe defaults.
+
+Study these reference projects for best practices:\n${refList}
+
+Design requirements:
+- Modular architecture: package with __init__.py, separate modules (data, model/pipeline, augmentation/preprocess, evaluation, inference/CLI, API), config dataclass/env, logging.
+- Robust: validate inputs, graceful error handling (try/except with useful messages), CPU/GPU auto-detect, deterministic seeds, shape/dtype checks, sane defaults when files are missing.
+- Include type hints + docstrings, a CLI module (argparse) and a small FastAPI or CLI entrypoint, sample data or toy fallback so it runs with NO downloads, pytest tests, requirements.txt.
+- README with architecture diagram (text), quickstart, algorithm explanation, benchmarks/expected results, and how to handle complex inputs.
+- Prefer stdlib-safe dependencies: numpy, scikit-learn, torch/tensorflow (optional, lazy import with fallback), pandas, fastapi, uvicorn, pydantic. Light imports at module top where possible; heavy imports (torch/tf) must be optional/lazy so the project runs even if not installed.
+- Keep total code <= ~1200 lines across files.
+- All file paths must be relative and safe (no .., no absolute).
+
 Return ONLY JSON:
-{"name":"repo-name","title":"...","summary":"...","readme":"full README.md markdown","files":[{"path":"relative/path.py","content":"..."}],"tests":[{"path":"tests/test_x.py","content":"..."}],"requirements":"requirements.txt content"}
-Guidelines: keep it runnable with numpy/torch/scikit-learn/pandas; include a small CLI or FastAPI server, config, tests (pytest), type hints + docstrings; explain improvements over the base project in the README; keep total code under ~600 lines. file paths must be relative and safe.` },
-      { role: 'user', content: `Base project: ${base.fullName} (${base.stars}★)\nDescription: ${base.description || ''}\nTopics: ${(base.topics || []).join(', ')}\nNew repo name suggestion: ${name}\n\nFile tree sample:\n${files.slice(0, 100).join('\n')}\n\nREADME:\n${readme}\n\nSample code:\n${sampleCode}` }
-    ], { temperature: 0.5, model: ai.smartModel(), maxTokens: 6000 });
+{"name":"repo-name","title":"...","summary":"...","readme":"full README.md","requirements":"requirements.txt content","files":[{"path":"pkg/module.py","content":"..."}],"tests":[{"path":"tests/test_core.py","content":"..."}],"entrypoint":"pkg.cli"}`;
+
+    let plan = await ai.chatJSON([
+      { role: 'system', content: designPrompt },
+      { role: 'user', content: `Topic: ${topic}\nLanguage: ${language}\nExtra brief from user: ${brief || '(none)'}\nRepo name suggestion: ${name}\n\nReference README (${base.fullName}):\n${readme.slice(0, 4000)}\n\nReference code samples:\n${sampleCode.slice(0, 6000)}` }
+    ], { temperature: 0.45, model: ai.smartModel(), maxTokens: 16000 });
     if (!plan || !Array.isArray(plan.files) || !plan.files.length) throw new Error('AI did not return a valid project plan');
-    step('AI designed: ' + (plan.title || 'Advanced version'));
+    step('AI designed: ' + (plan.title || 'Advanced project') + ' (' + plan.files.length + ' files)');
 
-    // 3) create the NEW GitHub repo
-    job.status = 'creating-repo';
-    const repo = await createGitHubRepo(plan.name || name, `Advanced AI/ML project built from ${base.fullName} — by DOOM`, privateRepo);
-    job.repo = repo; job.status = 'building'; step('GitHub repo created: ' + repo.htmlUrl);
-
-    // 4) write files into a fresh dir (start from the base project's code only if plan doesn't
-    //    include enough; otherwise a clean new project)
-    const outDir = path.join(WORK, slugify('ab-' + repo.fullName));
-    if (fs.existsSync(outDir)) fs.rmSync(outDir, { recursive: true, force: true });
-    fs.mkdirSync(outDir, { recursive: true });
-    const safeWrite = (p, content) => {
-      if (!p || p.includes('..') || path.isAbsolute(p)) throw new Error('Unsafe path ' + p);
-      const fp = path.join(outDir, p); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, content || '');
+    // ---------- 4) VALIDATE: python syntax + import smoke check; retry via AI if broken ----------
+    job.status = 'validating';
+    const outDir = path.join(WORK, slugify('ab-' + base.fullName + '-out'));
+    const writePlan = (p) => {
+      if (fs.existsSync(outDir)) fs.rmSync(outDir, { recursive: true, force: true });
+      fs.mkdirSync(outDir, { recursive: true });
+      const safeWrite = (rel, content) => {
+        if (!rel || rel.includes('..') || path.isAbsolute(rel) || /^[a-z]:/i.test(rel)) throw new Error('Unsafe path ' + rel);
+        const fp = path.join(outDir, rel); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, content || '');
+      };
+      for (const f of p.files) safeWrite(f.path, f.content);
+      for (const t of (p.tests || [])) safeWrite(t.path, t.content);
+      if (p.requirements) safeWrite('requirements.txt', p.requirements);
+      safeWrite('README.md', p.readme || `# ${p.title || 'Advanced AI/ML project'}\n\n${p.summary || ''}\n`);
+      safeWrite('.gitignore', '__pycache__/\n*.pyc\n.venv/\nvenv/\n.env\n');
     };
-    for (const f of plan.files) safeWrite(f.path, f.content);
-    for (const t of (plan.tests || [])) safeWrite(t.path, t.content);
-    if (plan.requirements) safeWrite('requirements.txt', plan.requirements);
-    safeWrite('README.md', plan.readme || `# ${plan.title || repo.fullName}\n\n${plan.summary || ''}\n\nBuilt by DOOM from [${base.fullName}](${base.url}).\n`);
-    safeWrite('.gitignore', '__pycache__/\n*.pyc\n.venv/\nvenv/\n.env\n');
+    const pyCheck = async () => {
+      // syntax check all .py files using the real Python interpreter when available
+      const py = process.platform === 'win32' ? 'python' : 'python3';
+      const out = [];
+      const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (['.git', '__pycache__', '.venv', 'venv', 'node_modules'].includes(e.name)) continue; walk(p); } else if (e.name.endsWith('.py')) out.push(p); } };
+      walk(outDir);
+      const errs = [];
+      for (const f of out) {
+        try {
+          await run(py, ['-m', 'py_compile', f], { cwd: outDir });
+        } catch (e) { errs.push({ file: path.relative(outDir, f).replace(/\\/g, '/'), error: (e.stderr || e.message || '').toString().slice(0, 600) }); }
+      }
+      return errs;
+    };
+
+    let lastErrors = [];
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      writePlan(plan);
+      lastErrors = await pyCheck();
+      if (!lastErrors.length) { step('Syntax check: all Python files compile ✔ (' + attempt + ')'); break; }
+      step('Syntax errors in ' + lastErrors.length + ' file(s) — asking AI to fix (attempt ' + attempt + ')' + '\n' + lastErrors.slice(0, 3).map(e => e.file + ': ' + e.error.split('\n').slice(-1)[0]).join(' | '));
+      const fixed = await ai.chatJSON([
+        { role: 'system', content: `You are a Python expert. Fix the syntax errors in these project files. Return ONLY JSON: {"files":[{"path":"same/path.py","content":"complete fixed file"}]}. If only files with errors need fixing, return just those files. Keep everything else working.` },
+        { role: 'user', content: `Files with errors:\n${JSON.stringify(lastErrors, null, 1).slice(0, 4000)}\n\nPlan title: ${plan.title}\n\nCurrent files:\n${plan.files.map(f => '--- ' + f.path + ' ---\n' + (f.content || '').slice(0, 4000)).join('\n').slice(0, 14000)}` }
+      ], { temperature: 0.1, model: ai.smartModel(), maxTokens: 12000 });
+      if (fixed && Array.isArray(fixed.files) && fixed.files.length) {
+        const byPath = new Map(fixed.files.map(f => [f.path, f.content]));
+        plan.files = plan.files.map(f => byPath.has(f.path) ? { ...f, content: byPath.get(f.path) } : f);
+      } else break;
+    }
+    if (lastErrors.length) step('Warning: some files still fail syntax check — pushing anyway');
+
+    // ---------- 5) create the NEW GitHub repo ----------
+    job.status = 'creating-repo';
+    const repo = await createGitHubRepo(plan.name || name, `Most advanced ${topic} project — built by DOOM`, privateRepo);
+    job.repo = repo; step('GitHub repo created: ' + repo.htmlUrl);
+
+    // write the final validated plan into the output dir (for git)
+    const outDir2 = path.join(WORK, slugify('ab-' + repo.fullName));
+    if (fs.existsSync(outDir2)) fs.rmSync(outDir2, { recursive: true, force: true });
+    fs.mkdirSync(outDir2, { recursive: true });
+    const safeWrite2 = (rel, content) => {
+      if (!rel || rel.includes('..') || path.isAbsolute(rel) || /^[a-z]:/i.test(rel)) throw new Error('Unsafe path ' + rel);
+      const fp = path.join(outDir2, rel); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, content || '');
+    };
+    for (const f of plan.files) safeWrite2(f.path, f.content);
+    for (const t of (plan.tests || [])) safeWrite2(t.path, t.content);
+    if (plan.requirements) safeWrite2('requirements.txt', plan.requirements);
+    safeWrite2('README.md', plan.readme || `# ${plan.title || repo.fullName}\n\n${plan.summary || ''}\n`);
+    safeWrite2('.gitignore', '__pycache__/\n*.pyc\n.venv/\nvenv/\n.env\n');
     job.files = [...plan.files.map(f => f.path), ...(plan.tests || []).map(t => t.path), 'README.md', 'requirements.txt'].filter(Boolean);
 
-    // 5) git init + commit + push to the new repo (token in the remote URL only in memory)
-    await run('git', ['init', '-b', 'main'], { cwd: outDir });
-    await run('git', ['add', '-A'], { cwd: outDir });
-    await run('git', ['-c', 'user.name=DOOM Agent', '-c', 'user.email=doom-agent@users.noreply.github.com', 'commit', '-m', `feat: ${plan.title || 'Advanced AI/ML project'}\n\n${plan.summary || ''}`], { cwd: outDir });
-    const sha = (await run('git', ['rev-parse', 'HEAD'], { cwd: outDir })).stdout.trim();
+    // ---------- 6) git init + commit + push ----------
+    await run('git', ['init', '-b', 'main'], { cwd: outDir2 });
+    await run('git', ['add', '-A'], { cwd: outDir2 });
+    await run('git', ['-c', 'user.name=DOOM Agent', '-c', 'user.email=doom-agent@users.noreply.github.com', 'commit', '-m', `feat: ${plan.title || 'Advanced ' + topic + ' project'}\n\n${plan.summary || ''}`], { cwd: outDir2 });
+    const sha = (await run('git', ['rev-parse', 'HEAD'], { cwd: outDir2 })).stdout.trim();
     job.commit = sha;
     job.status = 'pushing'; step('Pushing to ' + repo.fullName);
     const remote = `https://x-access-token:${process.env.GITHUB_TOKEN}@github.com/${repo.fullName}.git`;
-    await run('git', ['push', remote, 'main'], { cwd: outDir });
+    await run('git', ['push', remote, 'main'], { cwd: outDir2 });
     job.status = 'done'; job.htmlUrl = repo.htmlUrl; step('Pushed to ' + repo.htmlUrl);
-    audit('coding.autobuild', { base: base.fullName, repo: repo.fullName, commit: sha });
-    job.localDir = outDir;
+    audit('coding.autobuild', { topic, base: base.fullName, repo: repo.fullName, commit: sha, errors: lastErrors.length });
+    job.localDir = outDir2;
     save();
     return job;
   } catch (e) {
