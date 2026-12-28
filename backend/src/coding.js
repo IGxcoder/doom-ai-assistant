@@ -242,7 +242,7 @@ Design requirements:
 - Include type hints + docstrings, a CLI module (argparse) and a small FastAPI or CLI entrypoint, sample data or toy fallback so it runs with NO downloads, pytest tests, requirements.txt.
 - README with architecture diagram (text), quickstart, algorithm explanation, benchmarks/expected results, and how to handle complex inputs.
 - Prefer stdlib-safe dependencies: numpy, scikit-learn, torch/tensorflow (optional, lazy import with fallback), pandas, fastapi, uvicorn, pydantic. Light imports at module top where possible; heavy imports (torch/tf) must be optional/lazy so the project runs even if not installed.
-- Keep total code <= ~1200 lines across files.
+- Keep total code <= ~600 lines across files (compact but complete).
 - All file paths must be relative and safe (no .., no absolute).
 
 Return ONLY JSON:
@@ -250,8 +250,8 @@ Return ONLY JSON:
 
     let plan = await ai.chatJSON([
       { role: 'system', content: designPrompt },
-      { role: 'user', content: `Topic: ${topic}\nLanguage: ${language}\nExtra brief from user: ${brief || '(none)'}\nRepo name suggestion: ${name}\n\nReference README (${base.fullName}):\n${readme.slice(0, 4000)}\n\nReference code samples:\n${sampleCode.slice(0, 6000)}` }
-    ], { temperature: 0.45, model: ai.smartModel(), maxTokens: 16000 });
+      { role: 'user', content: `Topic: ${topic}\nLanguage: ${language}\nExtra brief: ${brief || '(none)'}\nRepo name: ${name}\n\nReference README (${base.fullName}):\n${readme.slice(0, 1400)}\n\nReference code samples:\n${sampleCode.slice(0, 2000)}` }
+    ], { temperature: 0.45, model: ai.smartModel(), maxTokens: 6000 });
     if (!plan || !Array.isArray(plan.files) || !plan.files.length) throw new Error('AI did not return a valid project plan');
     step('AI designed: ' + (plan.title || 'Advanced project') + ' (' + plan.files.length + ' files)');
 
@@ -349,8 +349,8 @@ print(json.dumps({'modules': len(mods), 'bad': bad}))
       }
       const fixed = await ai.chatJSON([
         { role: 'system', content: `You are a Python expert. Fix the syntax/import errors in these project files. Return ONLY JSON: {"files":[{"path":"same/path.py","content":"complete fixed file"}]}. If only files with errors need fixing, return just those files. Keep everything else working. Do not add new third-party dependencies; heavy libs (torch/tensorflow) must stay optional/lazy.` },
-        { role: 'user', content: `Files with errors:\n${JSON.stringify(lastErrors, null, 1).slice(0, 4000)}\n\nPlan title: ${plan.title}\n\nCurrent files:\n${plan.files.map(f => '--- ' + f.path + ' ---\n' + (f.content || '').slice(0, 4000)).join('\n').slice(0, 14000)}` }
-      ], { temperature: 0.1, model: ai.smartModel(), maxTokens: 12000 });
+        { role: 'user', content: `Files with errors:\n${JSON.stringify(lastErrors, null, 1).slice(0, 1500)}\n\nPlan title: ${plan.title}\n\nCurrent files:\n${plan.files.map(f => '--- ' + f.path + ' ---\n' + (f.content || '').slice(0, 1800)).join('\n').slice(0, 5000)}` }
+      ], { temperature: 0.1, model: ai.smartModel(), maxTokens: 4000 });
       if (fixed && Array.isArray(fixed.files) && fixed.files.length) {
         const byPath = new Map(fixed.files.map(f => [f.path, f.content]));
         plan.files = plan.files.map(f => byPath.has(f.path) ? { ...f, content: byPath.get(f.path) } : f);

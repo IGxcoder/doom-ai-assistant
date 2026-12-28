@@ -62,6 +62,18 @@ async function chat(messages, { model = chatModel(), json = false, temperature =
       r = await api('/chat/completions', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeout: 90000 });
       text = await r.text();
     }
+    // 413 / "request too large" / TPM limit — trim the messages and retry (up to 3 times)
+    if (!r.ok && /413|request too large|tokens per minute|TPM|message size/i.test(text)) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const shrink = 1 - attempt * 0.35; // 0.65, 0.30, -0.05 → clamp
+        body.messages = messages.map(m => ({ ...m, content: truncateContent(m.content, Math.max(400, Math.floor(String(m.content).length * Math.max(0.15, shrink)))) }));
+        if (body.max_tokens) body.max_tokens = Math.min(body.max_tokens, Math.max(500, Math.floor(body.max_tokens * Math.max(0.15, shrink))));
+        r = await api('/chat/completions', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeout: 90000 });
+        text = await r.text();
+        if (r.ok) break;
+        if (!/413|request too large|tokens per minute|TPM|message size/i.test(text)) break;
+      }
+    }
     if (!r.ok) throw new Error('OpenAI error ' + r.status + ': ' + text.slice(0, 300));
     const data = JSON.parse(text);
     return data.choices?.[0]?.message?.content || '';
@@ -72,6 +84,13 @@ async function chat(messages, { model = chatModel(), json = false, temperature =
     }
     throw e;
   }
+}
+
+/** Cut content to a max length — keeps the head (most important) + a short tail marker. */
+function truncateContent(s, max) {
+  const t = String(s || '');
+  if (t.length <= max) return t;
+  return t.slice(0, Math.max(0, max - 40)) + '\n…[trimmed]…';
 }
 
 async function chatJSON(messages, opts = {}) {
