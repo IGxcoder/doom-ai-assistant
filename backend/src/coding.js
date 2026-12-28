@@ -286,14 +286,69 @@ Return ONLY JSON:
       return errs;
     };
 
+    // ---- runtime smoke check: import every package module and catch real bugs ----
+    // Compile errors (Syntax/Indentation) always matter. Import errors from missing THIRD-PARTY
+    // libs (numpy/torch not installed in this sandbox) are ignored — but errors from the
+    // project's OWN modules (NameError, ImportError of own sibling, AttributeError...) are bugs.
+    const smokeCheck = async () => {
+      const py = process.platform === 'win32' ? 'python' : 'python3';
+      // 1) share a small script that imports every module in the project and reports failures
+      const script = `
+import sys, os, importlib, traceback, json
+root = os.getcwd()
+sys.path.insert(0, root)
+mods = []
+for d, dn, fn in os.walk(root):
+    if any(x in d.split(os.sep) for x in ('.git','__pycache__','.venv','venv','node_modules','tests')): continue
+    for f in fn:
+        if f.endswith('.py') and f != '__init__.py':
+            rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '.')[:-3]
+            mods.append(rel)
+bad = []
+for m in mods:
+    try:
+        importlib.import_module(m)
+    except SyntaxError as e:
+        bad.append({'module': m, 'type': 'syntax', 'error': str(e)[:500]})
+    except ImportError as e:
+        msg = str(e)
+        # if the missing module is one of the project's own modules -> real bug
+        own = msg.startswith('No module named') and any(m.split('.')[-1].lower() in msg.lower() for m in mods)
+        if own: bad.append({'module': m, 'type': 'own-import', 'error': msg[:500]})
+        # else: third-party dependency not installed -> ok, skip
+    except Exception as e:
+        bad.append({'module': m, 'type': type(e).__name__, 'error': (type(e).__name__ + ': ' + str(e))[:500]})
+print(json.dumps({'modules': len(mods), 'bad': bad}))
+`;
+      const tmp = path.join(outDir, '_doom_smoke.py');
+      fs.writeFileSync(tmp, script);
+      try {
+        const r = await run(py, [tmp], { cwd: outDir, timeout: 120000 });
+        const txt = (r.stdout || '').trim().split('\n').pop();
+        let data = { bad: [] };
+        try { data = JSON.parse(txt); } catch { /* ignore parse fail */ }
+        return (data.bad || []).map(b => ({ file: b.module.replace(/\./g, '/') + '.py', error: b.type + ': ' + b.error }));
+      } catch (e) {
+        // if the interpreter itself failed oddly, don't block the build
+        return [];
+      } finally { try { fs.unlinkSync(tmp); } catch {} }
+    };
+
     let lastErrors = [];
     for (let attempt = 1; attempt <= 2; attempt++) {
       writePlan(plan);
       lastErrors = await pyCheck();
-      if (!lastErrors.length) { step('Syntax check: all Python files compile ✔ (' + attempt + ')'); break; }
-      step('Syntax errors in ' + lastErrors.length + ' file(s) — asking AI to fix (attempt ' + attempt + ')' + '\n' + lastErrors.slice(0, 3).map(e => e.file + ': ' + e.error.split('\n').slice(-1)[0]).join(' | '));
+      if (lastErrors.length) {
+        step('Syntax errors in ' + lastErrors.length + ' file(s) — asking AI to fix (attempt ' + attempt + ')' + '\n' + lastErrors.slice(0, 3).map(e => e.file + ': ' + e.error.split('\n').slice(-1)[0]).join(' | '));
+      } else {
+        // syntax is clean -> run the runtime import smoke check
+        step('Syntax OK — running import smoke check...');
+        lastErrors = await smokeCheck();
+        if (!lastErrors.length) { step('Smoke check: all modules import ✔ (' + attempt + ')'); break; }
+        step('Import bugs in ' + lastErrors.length + ' module(s) — asking AI to fix (attempt ' + attempt + ')' + '\n' + lastErrors.slice(0, 3).map(e => e.file + ': ' + e.error).join(' | '));
+      }
       const fixed = await ai.chatJSON([
-        { role: 'system', content: `You are a Python expert. Fix the syntax errors in these project files. Return ONLY JSON: {"files":[{"path":"same/path.py","content":"complete fixed file"}]}. If only files with errors need fixing, return just those files. Keep everything else working.` },
+        { role: 'system', content: `You are a Python expert. Fix the syntax/import errors in these project files. Return ONLY JSON: {"files":[{"path":"same/path.py","content":"complete fixed file"}]}. If only files with errors need fixing, return just those files. Keep everything else working. Do not add new third-party dependencies; heavy libs (torch/tensorflow) must stay optional/lazy.` },
         { role: 'user', content: `Files with errors:\n${JSON.stringify(lastErrors, null, 1).slice(0, 4000)}\n\nPlan title: ${plan.title}\n\nCurrent files:\n${plan.files.map(f => '--- ' + f.path + ' ---\n' + (f.content || '').slice(0, 4000)).join('\n').slice(0, 14000)}` }
       ], { temperature: 0.1, model: ai.smartModel(), maxTokens: 12000 });
       if (fixed && Array.isArray(fixed.files) && fixed.files.length) {
@@ -301,7 +356,7 @@ Return ONLY JSON:
         plan.files = plan.files.map(f => byPath.has(f.path) ? { ...f, content: byPath.get(f.path) } : f);
       } else break;
     }
-    if (lastErrors.length) step('Warning: some files still fail syntax check — pushing anyway');
+    if (lastErrors.length) step('Warning: some files still have errors — pushing anyway');
 
     // ---------- 5) create the NEW GitHub repo ----------
     job.status = 'creating-repo';

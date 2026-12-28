@@ -14,7 +14,7 @@ let call = 0;
 ai.chatJSON = async (messages) => {
   call++;
   const sys = String(messages[0] && messages[0].content || '');
-  if (/Fix the syntax errors/i.test(sys)) {
+  if (/Fix the syntax/i.test(sys)) {
     // fix step: return fixed content
     return { files: [{ path: 'doom_ai/core.py', content: 'def add(a, b):\n    return a + b\n' }] };
   }
@@ -86,6 +86,8 @@ cp.execFile = (cmd, args, opts, cb) => {
   t('validated (fix retry used)', job.steps.some(s => /Syntax errors in 1 file/.test(s.s)), job.steps.map(s => s.s));
   t('files written', job.files && job.files.includes('doom_ai/core.py'), job.files);
   t('AI called for fix', call === 2, call);
+  console.log('\nsteps:');
+  job.steps.forEach(s => console.log(' - ' + s.s));
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exitCode = fail ? 1 : 0;
 })().catch(e => { console.error('CRASH', e); process.exitCode = 2; });
