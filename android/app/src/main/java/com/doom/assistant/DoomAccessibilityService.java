@@ -149,6 +149,17 @@ public class DoomAccessibilityService extends AccessibilityService {
         JSONObject res = new JSONObject();
         if (args == null) { try { res.put("ok", false); res.put("error", "no args"); } catch (Exception ignored) {} return res; }
         String action = args.optString("action", "");
+        // Privacy guard: on the LOCK SCREEN do not allow sensitive actions (contacts, calls,
+        // WhatsApp, photos, payments, opening privacy apps). Only unlock is allowed there.
+        if (isLocked() && !"unlock".equals(action) && !"lock".equals(action) && !"notify".equals(action)) {
+            boolean sensitive = action.equals("call") || action.equals("whatsapp") || action.equals("pay") || action.equals("qr")
+                    || action.equals("open_app") || action.equals("launch") || action.equals("open") || action.equals("camera") || action.equals("screenshot");
+            if (sensitive) {
+                try { res.put("ok", false); res.put("error", "Phone locked — pehle unlock karo (say: open the lock)"); } catch (Exception ignored) {}
+                notifySelf("DOOM", "Phone locked hai — privacy ke liye ye action abhi nahi hoga. 'Open the lock' bolo.");
+                return res;
+            }
+        }
         try {
             switch (action) {
                 case "open": doOpen(args); break;
@@ -214,6 +225,15 @@ public class DoomAccessibilityService extends AccessibilityService {
     }
 
     // ---------- actions ----------
+    private boolean isLocked() {
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+                return km != null && km.isDeviceLocked();
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
     private void nosleep(long ms) { try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
     private void start(String action, Uri uri) { Intent i = new Intent(action, uri); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(i); }
     private void startLaunch(Context c, Intent i) { if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(i); } }
