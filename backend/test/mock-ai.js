@@ -2,6 +2,33 @@
 const http = require('http');
 
 const RULES = [
+  // ---- Alarm / timer / reminder ----
+  { re: /alarm.*?(\d{1,2})[:.](\d{2})|(\d{1,2})\s*(?:baje|am|pm).*alarm|alarm.*?(\d{1,2})\s*(?:baje|am|pm)/i,
+    map: m => {
+      let h = +(m[1] || m[3] || m[4] || 7), mi = +(m[2] || 0);
+      if (/pm/i.test(m[0]) && h < 12) h += 12;
+      if (/am/i.test(m[0]) && h === 12) h = 0;
+      return { reply: 'Alarm set, Master.', action: { tool: 'doom_phone', args: { action: 'alarm', hour: h, minute: mi, label: 'DOOM Alarm' } } };
+    } },
+  { re: /timer.*?(\d+)\s*(minute|min|second|sec|ghante?|hour)/i,
+    map: m => {
+      const n = +m[1], u = m[2].toLowerCase();
+      const secs = /sec/.test(u) ? n : /hour|ghant/.test(u) ? n * 3600 : n * 60;
+      return { reply: 'Timer set, Master.', action: { tool: 'doom_phone', args: { action: 'timer', seconds: secs, label: 'DOOM Timer' } } };
+    } },
+  { re: /(?:remind me|reminder|yaad dilana).*?(?:to\s+)?(.+)/i,
+    map: m => ({ reply: 'Reminder set, Master.', action: { tool: 'doom_phone', args: { action: 'reminder', whenMs: Date.now() + 60000, title: m[1].trim() } } }) },
+  // ---- Payment / QR ----
+  { re: /(?:pay|bhejo|send)\s*(?:\d+)?\s*(?:rupees?|rs|\u20b9)?\s*(?:to|ko)\s*(.+)|(?:pay|bhejo|send)\s+(\d+)\s+(?:rupees?|rs)?\s*(?:to|ko)\s*(.+)/i,
+    map: m => {
+      const contact = (m[3] || m[1] || '').trim();
+      const amount = (m[2] || (/\d+/.exec(m[0] || '') || [])[0] || '').replace(/[^0-9.]/g, '');
+      return { reply: 'Payment app khol raha hoon, Master.', action: { tool: 'doom_phone', args: { action: 'pay', contact, amount, note: 'DOOM payment' } } };
+    } },
+  { re: /(?:qr|payment qr|pay qr|mera qr|scan qr|receive qr)/i, map: () => ({ reply: 'Payment QR khol raha hoon, Master.', action: { tool: 'doom_phone', args: { action: 'qr', app: '' } } }) },
+  // ---- Play song (only when there's a real query — not "Play Store" / "music play karo") ----
+  { re: /^(?:doom,?\s*)?(?:play|chalao|bajao)\s+(?!store\b)(.+?)(?:\s+(?:on|pe|par)\s+(.+))?$/i,
+    map: m => ({ reply: 'Playing, Master.', action: { tool: 'doom_phone', args: { action: 'play', query: (m[1] || '').trim(), app: (m[2] || '').trim() } } }) },
   // ---- Search / Download (must come BEFORE the generic open-app rule) ----
   { re: /(?:search|dhundo|dhoondho|dhundh\w*)\s*(?:for)?\s*(.+?)(?:\s+(?:on|pe|par|mein)\s+(.+))?$/i,
     map: m => ({ reply: 'Searching, Master.', action: { tool: 'doom_phone', args: { action: 'search', query: (m[1] || '').trim(), app: (m[2] || '').trim() } } }) },

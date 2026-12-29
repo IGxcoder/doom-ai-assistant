@@ -72,6 +72,13 @@ const section = (t) => console.log('\n=== ' + t + ' ===');
     ['Doom, open the lock', 'unlock', () => true],
     ['Doom, unlock karo', 'unlock', () => true],
     ['Doom, lock karo', 'lock', () => true],
+    ['Doom, set alarm for 7:30 am', 'alarm', a => a.hour === 7 && a.minute === 30],
+    ['Doom, 6 baje ka alarm lagao', 'alarm', a => a.hour === 6],
+    ['Doom, set timer for 5 minutes', 'timer', a => a.seconds === 300],
+    ['Doom, remind me to call mom at 9pm', 'reminder', a => !!a.whenMs],
+    ['Doom, play Arijit Singh on YouTube Music', 'play', a => /arijit/i.test(a.query || '')],
+    ['Doom, pay 500 to Mummy', 'pay', a => /mummy/i.test(a.contact || '') && /500/.test(String(a.amount))],
+    ['Doom, open payment QR', 'qr', () => true],
   ];
   for (const [say, exp, argOk] of phoneCases) {
     r = await api('/api/chat', 'POST', { message: say, conversationId: 'ft_cmd' }, token);

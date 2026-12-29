@@ -40,11 +40,14 @@ import java.util.Locale;
 public class DoomListener {
     private static final String TAG = "DoomListener";
     private static final String[] WAKE_WORDS = {
-            "doom", "dum", "jarvis", "जार्विस", "डूम"
+            "doom", "dum", "jarvis", "जार्विस", "डूम",
+            "hey doom", "हे डूम", "hey jarvis", "हे जार्विस", "hey dum"
     };
-    private static final long RESTART_DELAY_MS = 700;
+    /** Android 13+ on-device keyphrase recognition ("hey doom") — battery-friendly wake. */
+    private static final String KEYPHRASE = "hey doom";
+    private static final long RESTART_DELAY_MS = 1500;
     private static final long AFTER_SPEAK_RESUME_MS = 900;
-    private static final long AWAIT_COMMAND_TIMEOUT_MS = 12000;
+    private static final long AWAIT_COMMAND_TIMEOUT_MS = 14000;
 
     private static volatile boolean running = false;
     private static volatile boolean busy = false; // processing a command or speaking
@@ -317,6 +320,11 @@ public class DoomListener {
     private static void safeStartListening() {
         if (!running || busy || recognizer == null)
             return;
+        // Android 13+ & wake mode: try the on-device keyphrase recognizer ("hey doom") — fewer
+        // mic restarts. If it fails, fall through to the normal request.
+        if (Build.VERSION.SDK_INT >= 33 && awaitingWake && !oneShot) {
+            if (startKeyphraseListening()) return;
+        }
         try {
             Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -344,6 +352,28 @@ public class DoomListener {
         } catch (Exception e) {
             Log.w(TAG, "startListening failed: " + e.getMessage());
             scheduleRestart(1500);
+        }
+    }
+
+    /**
+     * Android 13+ keyphrase mode: listens for "hey doom" with the system's on-device
+     * recognizer (battery-friendly, fewer restarts, mic not toggled every utterance).
+     * Falls back to normal recognition if the device/engine doesn't support it.
+     */
+    private static boolean startKeyphraseListening() {
+        if (Build.VERSION.SDK_INT < 33 || recognizer == null) return false;
+        try {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+            i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            i.putExtra("android.speech.extra.KEYPHRASE", KEYPHRASE);
+            recognizer.startListening(i);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "keyphrase listen failed: " + e.getMessage());
+            return false;
         }
     }
 

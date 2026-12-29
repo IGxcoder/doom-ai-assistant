@@ -84,6 +84,27 @@ app.post('/api/resume/parse', authRequired, async (req, res) => {
   } catch (e) { console.error('[resume]', e.message); res.status(500).json({ error: e.message }); }
 });
 
+// ---------- resume tailor (same file, format kept, AI-verified till 100% JD skill match) ----------
+app.post('/api/resume/tailor', authRequired, async (req, res) => {
+  try {
+    const b = req.body || {};
+    let base64 = b.resumeBase64, filename = b.resumeName || 'resume.docx';
+    if (!base64) { const s = db.settings || {}; base64 = s.resumeBase64; filename = s.resumeName || 'resume.docx'; }
+    if (!base64) return res.status(400).json({ error: 'No resume provided' });
+    if (!b.jobDescription) return res.status(400).json({ error: 'jobDescription required' });
+    const buf = Buffer.from(String(base64).split(',').pop(), 'base64');
+    const out = await resume.tailor(buf, filename, b.jobDescription);
+    const outB64 = out.buffer.toString('base64');
+    if (b.saveResume !== false) {
+      db.settings = db.settings || {};
+      db.settings.resumeBase64 = outB64;
+      db.settings.resumeName = out.filename;
+      save();
+    }
+    res.json({ ok: true, pct: out.pct, skills: out.skills, present: out.present, missing: out.missing, attempts: out.attempts, resumeBase64: outB64, resumeName: out.filename });
+  } catch (e) { console.error('[resume-tailor]', e.message); res.status(500).json({ error: e.message }); }
+});
+
 // ---------- DOOM chat ----------
 app.post('/api/chat', authRequired, async (req, res) => {
   try {

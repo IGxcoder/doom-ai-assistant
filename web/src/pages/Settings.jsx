@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Save, ShieldCheck, Cpu, Smartphone, Server, Mail, FileText, Upload } from 'lucide-react';
+import { Save, ShieldCheck, Cpu, Smartphone, Server, Mail, FileText, Upload, LoaderCircle } from 'lucide-react';
 import { get, put, post } from '../api';
 import { app, isApp } from '../appBridge';
 
@@ -15,10 +15,20 @@ export default function Settings({ toast, logout }) {
   const [health, setHealth] = useState({});
   const [profile, setProfile] = useState({ name: '', email: '', phone: '', education: '', skills: '', experience: '' });
   const [logs, setLogs] = useState([]);
+  const [jd, setJd] = useState(''); const [busyTailor, setBusyTailor] = useState(false); const [tailor, setTailor] = useState(null);
   useEffect(() => { get('/api/settings').then(x => { setS(x); setProfile(p => ({ ...p, name: 'Vansham', ...(x.profile || {}) })); }).catch(() => { }); get('/api/health').then(setHealth).catch(() => { }); get('/api/logs').then(setLogs).catch(() => { }); }, []);
   const set = (k) => (e) => setProfile(p => ({ ...p, [k]: e.target.value }));
   const save = async () => { try { await put('/api/settings', { profile }); toast('Profile saved — letters me use hoga'); } catch (e) { toast(e.message, true); } };
   const pingPhone = async () => { try { await post('/api/device/ping', { battery: null, note: 'web ping' }); toast('Ping sent'); } catch (e) { toast(e.message, true); } };
+  const tailorResume = async () => {
+    if (!jd.trim()) return;
+    setBusyTailor(true); setTailor(null);
+    try {
+      const r = await post('/api/resume/tailor', { jobDescription: jd });
+      setTailor(r);
+      toast(r.pct >= 100 ? 'Resume 100% JD se match ho gaya ✔ (wahi file update hui)' : 'Resume update hua — ' + r.pct + '% match');
+    } catch (e) { toast(e.message, true); } finally { setBusyTailor(false); }
+  };
   const parseResume = (e) => {
     const f = e.target.files[0]; if (!f) return;
     const fr = new FileReader();
@@ -91,13 +101,23 @@ export default function Settings({ toast, logout }) {
         </div>
       )}
       <div className="card" style={{ marginBottom: 16 }}>
-        <div className="card-title"><FileText size={14} /> Resume Parser</div>
-        <p className="muted" style={{ margin: '0 0 12px', fontSize: 14 }}>Resume (PDF/DOCX/TXT) upload karo — DOOM name, email, phone, education, skills, experience sab automatically bharr dega.</p>
+        <div className="card-title"><FileText size={14} /> Resume Parser &amp; Tailor</div>
+        <p className="muted" style={{ margin: '0 0 12px', fontSize: 14 }}>Resume (PDF/DOCX/TXT) upload karo — DOOM name, email, phone, education, skills, experience sab automatically bharr dega. Phir job description de kar <b>Resume Tailor</b> dabao — wahi original file (format same) me AI changes karega jab tak 100% skills match na ho jaaye.</p>
         <div className="row">
           <button className="btn primary" onClick={() => fileRef.current.click()}><Upload size={14} /> Upload &amp; Parse Resume</button>
           <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,.txt" style={{ display: 'none' }} onChange={parseResume} />
           {s.resumeName && <span className="badge">Current: {s.resumeName}</span>}
         </div>
+        <div className="divider" />
+        <label>Job Description (jiske liye resume adjust karna hai)</label>
+        <textarea value={jd} onChange={(e) => setJd(e.target.value)} rows={4} placeholder="Paste the full job description here..." />
+        <div className="row" style={{ marginTop: 10 }}>
+          <button className="btn primary" onClick={tailorResume} disabled={!!busyTailor || !jd.trim()}>
+            {busyTailor ? <LoaderCircle size={14} className="spin" /> : <FileText size={14} />} {busyTailor ? 'AI resume tailor kar raha hai… (100% tak)' : 'Resume Tailor to JD (100% match)'}
+          </button>
+          {tailor && <span className={'badge ' + (tailor.pct >= 100 ? '' : 'warn')}>{tailor.pct}% skill match · {tailor.attempts} attempts</span>}
+        </div>
+        {tailor && tailor.missing && tailor.missing.length > 0 && <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>Missing: {tailor.missing.join(', ')}</div>}
       </div>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-title">Candidate Profile (for application letters)</div>

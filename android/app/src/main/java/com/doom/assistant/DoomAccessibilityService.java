@@ -195,6 +195,12 @@ public class DoomAccessibilityService extends AccessibilityService {
                 case "whatsapp": doWhatsApp(args.optString("contact", ""), args.optString("message", "")); break;
                 case "search": doSearch(args.optString("query", args.optString("text", "")), args.optString("app", "")); break;
                 case "download": doDownload(args.optString("query", args.optString("text", "")), args.optString("app", "")); break;
+                case "alarm": doSetAlarm(args.optInt("hour", -1), args.optInt("minute", 0), args.optString("label", "DOOM Alarm")); break;
+                case "reminder": doSetReminder(args.optLong("whenMs", 0), args.optString("title", "Reminder")); break;
+                case "timer": doSetTimer(args.optInt("seconds", 60), args.optString("label", "DOOM Timer")); break;
+                case "pay": doPay(args.optString("contact", ""), args.optString("amount", ""), args.optString("note", "")); break;
+                case "qr": doPaymentQR(args.optString("app", "")); break;
+                case "play": doPlay(args.optString("query", ""), args.optString("app", "")); break;
                 case "raw_shell": break;
                 case "wait": Thread.sleep(Math.min(8000, args.optLong("ms", 1000))); break;
                 case "read_screen": {
@@ -344,6 +350,110 @@ public class DoomAccessibilityService extends AccessibilityService {
             if (btn.isEmpty()) btn = findAll(root(), "Search");
             if (!btn.isEmpty()) btn.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
         } catch (Exception ignored) {}
+    }
+
+    /**
+     * Alarm: set an alarm via the system AlarmClock intent (opens the clock app's alarm editor).
+     */
+    private void doSetAlarm(int hour, int minute, String label) {
+        if (hour < 0) { try { launchIntent(new Intent("android.intent.action.SHOW_ALARMS")); } catch (Exception ignored) {} return; }
+        try {
+            // AlarmClock intents (not AlarmManager) are the public API for setting an alarm
+            Intent i = new Intent(android.provider.AlarmClock.ACTION_SET_ALARM);
+            i.putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour);
+            i.putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute);
+            i.putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label == null ? "DOOM Alarm" : label);
+            i.putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true);
+            launchIntent(i);
+        } catch (Exception e) { notifySelf("DOOM", "Alarm set nahi hua: " + e.getMessage()); }
+    }
+
+    /** Reminder: schedule an alarm that fires once at `whenMs` and shows a notification. */
+    private void doSetReminder(long whenMs, String title) {
+        if (whenMs <= 0) whenMs = System.currentTimeMillis() + 60000;
+        try {
+            android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+            Intent bi = new Intent(this, TaskReminderReceiver.class);
+            bi.putExtra("title", "DOOM Reminder"); bi.putExtra("text", title == null ? "Reminder" : title);
+            bi.putExtra("id", (int) (System.currentTimeMillis() % 100000) + 3000);
+            PendingIntent pi = PendingIntent.getBroadcast(this, (int) (whenMs % 100000), bi, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, whenMs, pi);
+            else am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, whenMs, pi);
+            notifySelf("DOOM", "Reminder set: " + (title == null ? "" : title));
+        } catch (Exception e) { notifySelf("DOOM", "Reminder fail: " + e.getMessage()); }
+    }
+
+    /** Timer: countdown timer via the system timer intent. */
+    private void doSetTimer(int seconds, String label) {
+        try {
+            Intent i = new Intent("android.intent.action.SET_TIMER");
+            i.putExtra("android.intent.extra.alarm.LENGTH", Math.max(1, seconds));
+            i.putExtra("android.intent.extra.alarm.MESSAGE", label == null ? "DOOM Timer" : label);
+            i.putExtra("android.intent.extra.alarm.SKIP_UI", true);
+            launchIntent(i);
+        } catch (Exception e) { notifySelf("DOOM", "Timer fail: " + e.getMessage()); }
+    }
+
+    /** Play: search and play a song/video on YouTube Music/YouTube or the music app. */
+    private void doPlay(String query, String app) {
+        String q = query == null ? "" : query.trim();
+        String a = app == null ? "" : app.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) { sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY); return; }
+        // YouTube Music search-play if installed, else YouTube search, else media search intent
+        if (a.contains("spotify")) { doOpenApp("Spotify", ""); nosleep(1500); doType(q); return; }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/search?q=" + Uri.encode(q)));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(i); return;
+        } catch (Exception ignored) {}
+        try { launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) {}
+    }
+
+    /**
+     * Pay: open a UPI payment to a contact/number. Uses the system UPI intent (GPay/PhonePe/
+     * Paytm picker). For contacts, looks up the number first. NOTE: it only OPENS the payment
+     * app prefilled — the user must confirm (amount is passed as a hint when known).
+     */
+    private void doPay(String contact, String amount, String note) {
+        String vpa = contact == null ? "" : contact.trim();
+        if (vpa.isEmpty()) { notifySelf("DOOM", "Kisko pay karna hai, Master?"); return; }
+        if (!vpa.contains("@")) {
+            String num = ContactHelper.lookupNumber(this, vpa);
+            if (num != null) vpa = num.replaceAll("[^0-9+]", "");
+        }
+        String amt = amount == null ? "" : amount.replaceAll("[^0-9.]", "");
+        // Standard UPI URI: upi://pay?pa=<vpa>&am=<amount>&cu=INR&tn=<note>
+        StringBuilder uri = new StringBuilder("upi://pay?pa=" + Uri.encode(vpa));
+        if (!amt.isEmpty()) uri.append("&am=").append(Uri.encode(amt)).append("&cu=INR");
+        if (note != null && !note.isEmpty()) uri.append("&tn=").append(Uri.encode(note));
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri.toString()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); launchIntent(i);
+            notifySelf("DOOM", "Payment app khul gaya — confirm karke pay karo.");
+        } catch (Exception e) { notifySelf("DOOM", "UPI app nahi mila: " + e.getMessage()); }
+    }
+
+    /** Payment QR: open the user's own receive-QR (GPay/PhonePe/Paytm scan screen). */
+    private void doPaymentQR(String app) {
+        String a = app == null ? "" : app.trim().toLowerCase(Locale.ROOT);
+        String[] pkgs;
+        if (a.contains("phonepe")) pkgs = new String[]{"com.phonepe.app"};
+        else if (a.contains("paytm")) pkgs = new String[]{"net.one97.paytm"};
+        else pkgs = new String[]{"com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm"};
+        for (String p : pkgs) {
+            try {
+                Intent li = getPackageManager().getLaunchIntentForPackage(p);
+                if (li != null) {
+                    li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                    launchIntent(li);
+                    // Best-effort: try to open the QR / receive screen via deep links
+                    nosleep(1200);
+                    String[] deep = p.contains("phonepe") ? new String[]{"phonepe://pay?type=qr"} : p.contains("paytm") ? new String[]{"paytmmp://qr"} : new String[]{"tez://upi/receive"};
+                    for (String d : deep) { try { launchIntent(new Intent(Intent.ACTION_VIEW, Uri.parse(d)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); break; } catch (Exception ignored) {} }
+                    return;
+                }
+            } catch (Exception ignored) {}
+        }
+        notifySelf("DOOM", "Payment app nahi mila (GPay/PhonePe/Paytm)");
     }
 
     /**
