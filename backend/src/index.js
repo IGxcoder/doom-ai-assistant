@@ -23,6 +23,8 @@ const WEB_DIST = path.join(__dirname, '..', '..', 'web', 'dist');
 app.use(express.static(WEB_DIST, { index: false, maxAge: '1h' }));
 
 // ---------- health / config ----------
+// Ultra-light ping for cron-job.org (tiny response — never "output too large").
+app.get('/api/ping', (req, res) => res.json({ ok: true }));
 app.get('/api/health', (req, res) => res.json({
   ok: true, name: 'DOOM', time: Date.now(),
   ai: !!ai.key(), gmail: gmail.configured(), gmailMode: gmail.mode(),
