@@ -233,16 +233,33 @@ app.get('/api/ae/queue', authRequired, (req, res) => res.json((db.aeQueue.device
 app.get('/api/logs', authRequired, (req, res) => res.json(db.log.slice(0, 100)));
 
 // ---------- SPA fallback (web dashboard) ----------
+// Only serve the big HTML app for real UI routes. Everything else → tiny 404 JSON so
+// monitoring/cron tools never download the whole web app ("output too large").
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) return res.status(404).json({ error: 'Not found' });
   const idx = path.join(WEB_DIST, 'index.html');
-  if (fs.existsSync(idx)) return res.sendFile(idx);
-  res.status(200).send('<h1 style="font-family:monospace;background:#000;color:#39ff14;padding:24px">DOOM backend online. Web dashboard not built yet — run <code>npm run build</code> in /web.</h1>');
+  // Serve the app only for the dashboard root + known client-side routes
+  const uiRoutes = ['/', '/home', '/email', '/coding', '/tasks', '/settings', '/login'];
+  const clean = req.path.replace(/\/$/, '') || '/';
+  if (uiRoutes.includes(clean) && fs.existsSync(idx)) return res.sendFile(idx);
+  if (fs.existsSync(idx) && !req.path.includes('.')) return res.sendFile(idx);
+  res.status(404).json({ error: 'Not found' });
 });
 
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
   const server = app.listen(PORT, () => console.log(`[DOOM] backend listening on :${PORT}  ai=${!!ai.key()} gmail=${gmail.configured()}`));
+
+  // ---- 24x7 keepalive: self-ping every 10 min so Render free tier never sleeps ----
+  // Uses RENDER_EXTERNAL_URL (auto-set by Render) or PUBLIC_URL. Disabled if not set.
+  const PUBLIC_URL = (process.env.RENDER_EXTERNAL_URL || process.env.PUBLIC_URL || '').replace(/\/$/, '');
+  if (PUBLIC_URL) {
+    const ping = () => { fetch(PUBLIC_URL + '/api/ping').catch(() => {}); };
+    setInterval(ping, 10 * 60 * 1000).unref();
+    setTimeout(ping, 60 * 1000).unref(); // first ping after 1 min
+    console.log('[DOOM] self-keepalive every 10 min ->', PUBLIC_URL + '/api/ping');
+  }
+
   const shutdown = () => { try { flush(); } catch { } server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500); };
   process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
 }
